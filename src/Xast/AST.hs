@@ -218,7 +218,7 @@ data Expr a
    | ExpCon { info :: a, bind :: ModBind, ctor :: CtorName }         -- Nothing, Just
    | ExpTuple { info :: a, elements :: [Expr a] }                    -- (pos, Event (p, pos));
    | ExpList { info :: a, elements :: [Expr a] }                     -- [a, 12, b, c]
-   | ExpLit { info :: a, literal :: Literal }                        -- "abc", 12, ()
+   | ExpLit { info :: a, literal :: Literal }                        -- "abc", 12
    | ExpLambda { info :: a, lambda :: Lambda a }                     -- .\x y -> x + y
    | ExpApp { info :: a, operand :: Expr a, applicant :: Expr a }    -- Just 12, func a b
    | ExpLetIn { info :: a, letIn :: LetIn a }                        -- let a = 1 and let b = 2 in ...
@@ -354,8 +354,6 @@ data Literal
    | LitDouble Double
    | LitString Text
    | LitChar Char
-   | LitList [Located Literal]
-   | LitTuple [Located Literal]
    deriving (Eq, Show)
 
 data IntLiteral = IntLiteral

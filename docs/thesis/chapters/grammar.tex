@@ -234,13 +234,11 @@
 
 \begin{grammar}
 
-<Literal> ::= \lit{(} [ <Literal> \{ \lit{,} <Literal> \} ] \lit{)}
-  \alt <StringLiteral>
+<Literal> ::= <StringLiteral>
   \alt <CharLiteral>
   \alt <FloatLiteral>
   \alt <DoubleLiteral>
   \alt <IntLiteral>
-  \alt \lit{[} [ <Literal> \{ \lit{,} <Literal> \} ] \lit{]}
 
 <IntLiteral> ::= <IntBody> [ <IntSuffix> ]
 

@@ -19,6 +19,7 @@ import Xast.Parser.Extern (extern)
 import Xast.Parser.Function (func)
 import Xast.Parser.Headers (importDef, moduleDef)
 import Xast.Parser.Ident
+import Xast.Parser.Literal (intLiteral, literal)
 import Xast.Parser.Program (program)
 import Xast.Parser.System (system)
 import Xast.Parser.Type (type', typeDef)
@@ -35,6 +36,7 @@ tests = TestList
    , TestLabel "Headers"     headerTests
    , TestLabel "Systems"     systemTests
    , TestLabel "Programs"    programTests
+   , TestLabel "Integers"    integerTests
    ]
 
 identTests :: Test
@@ -1614,6 +1616,215 @@ programTests = TestLabel "Programs" $ TestList
             ]
    ]
 
+integerTests :: Test
+integerTests = TestList
+   [ TestLabel "decimal" $ integerCases
+      [ ("0", int 0)
+      , ("7", int 7)
+      , ("1234567890", int 1234567890)
+      , ("007", int 7)
+      ]
+
+   , TestLabel "hexadecimal" $ integerCases
+      [ ("0x0", int 0)
+      , ("0xff", int 255)
+      , ("0xFF", int 255)
+      , ("0xDeadBeef", int 3735928559)
+      , ("0x007f", int 127)
+      ]
+
+   , TestLabel "binary" $ integerCases
+      [ ("0b0", int 0)
+      , ("0b1", int 1)
+      , ("0b1010", int 10)
+      , ("0b00001111", int 15)
+      ]
+
+   , TestLabel "octal" $ integerCases
+      [ ("0o0", int 0)
+      , ("0o7", int 7)
+      , ("0o17", int 15)
+      , ("0o755", int 493)
+      ]
+
+   , TestLabel "every suffix" $ integerCases
+      [ ("5b", suffixed Byte 5)
+      , ("5s", suffixed Short 5)
+      , ("5l", suffixed Long 5)
+      , ("5z", suffixed Size 5)
+      , ("5u", suffixed UInt 5)
+      , ("5ub", suffixed UByte 5)
+      , ("5us", suffixed UShort 5)
+      , ("5ul", suffixed ULong 5)
+      , ("5uz", suffixed USize 5)
+      ]
+
+   , TestLabel "suffixes in any case" $ integerCases
+      [ ("5L", suffixed Long 5)
+      , ("5U", suffixed UInt 5)
+      , ("5UL", suffixed ULong 5)
+      , ("5Ul", suffixed ULong 5)
+      , ("5uZ", suffixed USize 5)
+      ]
+
+   , TestLabel "suffixes after binary and octal" $ integerCases
+      [ ("0b101u", suffixed UInt 5)
+      , ("0b101ub", suffixed UByte 5)
+      , ("0b1b", suffixed Byte 1)
+      , ("0o17l", suffixed Long 15)
+      , ("0o17uz", suffixed USize 15)
+      ]
+
+   , TestLabel "a hexadecimal suffix follows an underscore" $ integerCases
+      [ ("0xff_b", suffixed Byte 255)
+      , ("0xff_s", suffixed Short 255)
+      , ("0xff_l", suffixed Long 255)
+      , ("0xff_z", suffixed Size 255)
+      , ("0xff_u", suffixed UInt 255)
+      , ("0xff_ub", suffixed UByte 255)
+      , ("0xff_us", suffixed UShort 255)
+      , ("0xff_ul", suffixed ULong 255)
+      , ("0xff_uz", suffixed USize 255)
+      , ("0xff_UL", suffixed ULong 255)
+      ]
+
+   , TestLabel "without an underscore b is a hexadecimal digit" $ integerCases
+      [ ("0x1b", int 27)
+      , ("0xffb", int 4091)
+      , ("0x1_b", suffixed Byte 1)
+      ]
+
+   -- `0b` with no binary digits is zero with the Byte suffix
+   , TestLabel "zero with the Byte suffix" $ integerCases
+      [ ("0b", suffixed Byte 0)
+      , ("0B", suffixed Byte 0)
+      ]
+
+   -- ranges are checked by the semantic analyzer, so any size parses
+   , TestLabel "values of any size" $ integerCases
+      [ ("256ub", suffixed UByte 256)
+      , ("18446744073709551615ul", suffixed ULong 18446744073709551615)
+      , ("123456789012345678901234567890", int 123456789012345678901234567890)
+      , ("0xFFFFFFFFFFFFFFFF_ul", suffixed ULong 18446744073709551615)
+      ]
+
+   , TestLabel "trailing space and comments are skipped" $ integerCases
+      [ ("42   ", int 42)
+      , ("42 -- the answer", int 42)
+      , ("42ul\n", suffixed ULong 42)
+      ]
+
+   , TestLabel "malformed integers" $ TestList $ map integerFailure
+      [ ""
+      , "u"
+      , "-1"
+      , "+1"
+      , " 1"
+      , "0x"
+      , "0o"
+      , "0xg"
+      , "0o8"
+      , "0b2"
+      , "0X1F"
+      , "0O17"
+      , "1_000"
+      , "5_ul"
+      , "5 u"
+      , "5uu"
+      , "5lu"
+      , "0xffu"
+      , "0xff_"
+      , "0xff__u"
+      , "0b101_u"
+      , "12abc"
+      ]
+
+   , TestLabel "a fraction or an exponent makes it not an integer" $ TestList
+      [ TestCase $ assertParses literal "10" (LitInt (int 10))
+      , TestCase $ assertParses literal "10.5" (LitDouble 10.5)
+      , TestCase $ assertParses literal "10.5f" (LitFloat 10.5)
+      , TestCase $ assertParses literal "1e3" (LitDouble 1000)
+      , TestCase $ assertFails literal "10f"
+      , TestCase $ assertFails literal "10."
+      ]
+
+   , TestLabel "a minus is an operator applied to the literal" $ TestCase $
+      assertParses expr "-1" $
+         ExpApp info
+            (ExpVar info Nothing (Ident "opNeg"))
+            (ExpLit info (LitInt (int 1)))
+
+   , TestLabel "suffixed literals as arguments" $ TestCase $
+      assertParses expr "f 1ul 0xff_ub" $
+         ExpApp info
+            (ExpApp info
+               (ExpVar info Nothing (Ident "f"))
+               (ExpLit info (LitInt (suffixed ULong 1))))
+            (ExpLit info (LitInt (suffixed UByte 255)))
+
+   , TestLabel "a literal pattern" $ TestCase $
+      assertParses pattern' "0x10_l" $
+         PatLit info (LitInt (suffixed Long 16))
+
+   -- without the check each of these would silently become two arguments
+   , TestLabel "text stuck to a number is not another argument" $ TestList $
+      map (expressionFailure . ("g " <>))
+         [ "12abc"
+         , "0xffu"
+         , "5ux"
+         , "5_"
+         , "0b102"
+         , "0B1"
+         , "0o78"
+         , "1b2"
+         , "1Some"
+         , "1.5x"
+         , "1.5_"
+         , "1.5fx"
+         , "1.5f2"
+         , "1e5x"
+         , "10f"
+         , "1ex"
+         , "t.0abc"
+         , "t.0_"
+         ]
+
+   , TestLabel "text stuck to a literal pattern" $ TestCase $
+      assertFails pattern' "Some 0b102"
+
+   , TestLabel "punctuation may follow a number" $ TestCase $
+      assertParses expr "(1ul,2.5,3.5f)" $
+         ExpTuple info
+            [ ExpLit info (LitInt (suffixed ULong 1))
+            , ExpLit info (LitDouble 2.5)
+            , ExpLit info (LitFloat 3.5)
+            ]
+
+   , TestLabel "an operator may follow a number" $ TestCase $
+      assertParses expr "1+2" $
+         ExpApp info
+            (ExpApp info
+               (ExpVar info Nothing (Ident "opAdd"))
+               (ExpLit info (LitInt (int 1))))
+            (ExpLit info (LitInt (int 2)))
+   ]
+
+expressionFailure :: Text -> Test
+expressionFailure input =
+   TestLabel (show input) $ TestCase $ assertFails expr input
+
+-- | One test per input, labelled with it.
+integerCases :: [(Text, IntLiteral)] -> Test
+integerCases cases = TestList (map integerCase cases)
+
+integerCase :: (Text, IntLiteral) -> Test
+integerCase (input, expected) =
+   TestLabel (show input) $ TestCase $ assertParses intLiteral input expected
+
+integerFailure :: Text -> Test
+integerFailure input =
+   TestLabel (show input) $ TestCase $ assertFails intLiteral input
+
 testLocation :: Location
 testLocation = Location (initialPos "<test>") 0 0
 
@@ -1624,12 +1835,16 @@ loc = Located testLocation
 info :: Parsed
 info = ParsedInfo testLocation
 
--- | An unsuffixed integer literal.
+-- | Lambda parameters without `*`.
 params :: [Pattern Parsed] -> [LambdaParam Parsed]
 params = map (LambdaParam Read)
 
+-- | An unsuffixed integer literal.
 int :: Integer -> IntLiteral
-int = IntLiteral Int
+int = suffixed Int
+
+suffixed :: IntKind -> Integer -> IntLiteral
+suffixed kind value = IntLiteral { kind = kind, value = value }
 
 assertParses 
    :: (Eq a, Show a)

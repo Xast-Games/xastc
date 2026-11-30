@@ -7,32 +7,26 @@ import qualified Text.Megaparsec.Char.Lexer as L
 import Data.Text (Text, pack)
 
 import Text.Megaparsec
-import Text.Megaparsec.Char (char, char', string, string')
+import Text.Megaparsec.Char (alphaNumChar, char, char', string, string')
 
 import Xast.AST
-import Xast.Parser.Common (Parser, lexeme, symbol, located)
+import Xast.Parser.Common (Parser, lexeme)
 
 literal :: Parser Literal
 literal = choice
-   [ tupleOrParensLit
-   , LitString <$> stringLiteral
+   [ LitString <$> stringLiteral
    , LitChar   <$> charLiteral
-   , LitFloat  <$> try floatLiteral
-   , LitDouble <$> try doubleLiteral
+   , LitFloat  <$> floatLiteral
+   , LitDouble <$> doubleLiteral
    , LitInt    <$> intLiteral
-   , LitList   <$> between (symbol "[") (symbol "]") (located literal `sepBy` symbol ",")
    ]
 
-tupleOrParensLit :: Parser Literal
-tupleOrParensLit = between (symbol "(") (symbol ")") $ do
-   ts <- located literal `sepBy` symbol ","
-   case ts of
-      [] -> pure (LitTuple [])
-      [t] -> pure t.node
-      manyT -> pure (LitTuple manyT)
+-- | Fails when a letter, digit or underscore is stuck to a number, e.g. @0b102@.
+numberEnd :: Parser ()
+numberEnd = notFollowedBy (alphaNumChar <|> char '_')
 
 decimalLiteral :: Parser Int
-decimalLiteral = lexeme L.decimal
+decimalLiteral = lexeme (L.decimal <* numberEnd)
 
 intLiteral :: Parser IntLiteral
 intLiteral = lexeme $ do
@@ -58,13 +52,16 @@ intLiteral = lexeme $ do
       , pure Int
       ]
 
+   numberEnd
+
    return IntLiteral {..}
 
+-- Only the number is under `try`: text stuck to it is an error, not another literal.
 doubleLiteral :: Parser Double
-doubleLiteral = lexeme L.float
+doubleLiteral = lexeme (try L.float <* numberEnd)
 
 floatLiteral :: Parser Float
-floatLiteral = lexeme (L.float <* char' 'f')
+floatLiteral = lexeme (try (L.float <* char' 'f') <* numberEnd)
 
 charLiteral :: Parser Char
 charLiteral = lexeme $ between (char '\'') (char '\'') L.charLiteral

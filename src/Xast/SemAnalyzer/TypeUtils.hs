@@ -110,23 +110,6 @@ literalType imports = \case
    LitInt lit    -> builtinType imports (Ident (T.pack (show lit.kind)))
    LitFloat _    -> builtinType imports (Ident "Float")
    LitDouble _   -> builtinType imports (Ident "Double")
-   LitTuple elements -> TyTuple <$> mapM (literalType imports . (.node)) elements
-   LitList [] -> genericList imports
-   LitList (first : rest) -> do
-      -- Check inner list types
-      checkLitListType imports first rest
-      -- Type of list is defined as `List a`,
-      -- where a is a type of the first element
-      firstElemType <- literalType imports first.node
-      listType imports firstElemType
-
-checkLitListType :: [Located ImportDef] -> Located Literal -> [Located Literal] -> SemAnalyzer ()
-checkLitListType imports (Located firstLoc firstElem) others =
-   forM_ others $ \(Located otherLoc otherElem) -> do
-      firstType <- literalType imports firstElem
-      otherType <- literalType imports otherElem
-      unless (firstType == otherType) $
-         errSem (SEListElementTypeMismatch firstLoc firstType otherLoc otherType)
 
 -- | @List a@ with a fresh element type.
 genericList :: [Located ImportDef] -> SemAnalyzer Type
