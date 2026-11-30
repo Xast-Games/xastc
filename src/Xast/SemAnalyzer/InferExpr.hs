@@ -5,13 +5,13 @@ import qualified Data.Map as M
 import qualified Data.Set as S
 
 import Control.Applicative ((<|>))
-import Control.Monad (forM_, zipWithM, forM, unless)
+import Control.Monad (forM_, zipWithM, zipWithM_, forM, unless)
 
 import Data.Maybe (fromMaybe)
 
 import Xast.AST
 import Xast.Error.Types
-import Xast.SemAnalyzer.Exhaustive (checkMatchExhaustive, lookupDeclaringModule, patOf, typeHead)
+import Xast.SemAnalyzer.Exhaustive (checkMatchExhaustive, checkUndoubted, lookupDeclaringModule, patOf, typeHead)
 import Xast.SemAnalyzer.InferPattern (inferPattern)
 import Xast.SemAnalyzer.Monad
 import Xast.SemAnalyzer.Query
@@ -136,6 +136,7 @@ inferType imports expression = case expression of
       argTypeVars <- forM args $ const freshTyVar
       inferred  <- zipWithM (inferPattern imports) argTypeVars (map (.pat) args)
       let (typedPatterns, argVarMaps) = unzip inferred
+      zipWithM_ checkUndoubted argTypeVars typedPatterns
       let typedArgs = zipWith (\param typed -> LambdaParam param.mark typed) args typedPatterns
       let argVars = M.unions argVarMaps
 
@@ -262,6 +263,7 @@ typeLetBinds imports [] body = ([],) <$> inferType imports body
 typeLetBinds imports (Let pattern value : rest) body = do
    typedValue  <- inferType imports value
    (typedPattern, patternVars) <- inferPattern imports (typeOf typedValue) pattern
+   checkUndoubted (typeOf typedValue) typedPattern
    -- every name the pattern binds, e.g. both `g` and `h` in `let (g, h) = …`
    generalizedVars <- mapM generalizeVar patternVars
 

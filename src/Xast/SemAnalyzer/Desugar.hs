@@ -48,12 +48,28 @@ desugarProgram program = do
       combinedStmts
       program.src
 
+-- | A clause of a function as a row of patterns, one per parameter.
+functionRow :: FuncImpl Typed -> Located [Pattern Typed]
+functionRow impl = Located { location = impl.location, node = impl.args }
+
+-- | The patterns of a system clause in parameter order: every entity's components, then @with@.
+flattenClause :: SystemImpl Typed -> [Pattern Typed]
+flattenClause impl =
+   let entityPatterns = L.forFlat impl.entities $ \(EntityPattern bindings) ->
+         map (.pat) bindings
+       withPatterns = fromMaybe [] impl.with
+   in entityPatterns ++ withPatterns
+
+-- | A clause of a system as a row of patterns, one per parameter.
+systemRow :: SystemImpl Typed -> Located [Pattern Typed]
+systemRow impl = Located { location = impl.location, node = flattenClause impl }
+
 desugarFn :: [FuncImpl Typed] -> SemAnalyzer (FuncImpl Desugared)
 desugarFn group = do
    let fstImpl = head group
    let argTypes = map ((.ty) . patAnnotation) fstImpl.args
 
-   isExhaustive <- checkClausesExhaustive fstImpl.location argTypes (map (.args) group)
+   isExhaustive <- checkClausesExhaustive fstImpl.location argTypes (map functionRow group)
 
    -- Tuple patterns and bodies
    let tupleAnn = DesugaredInfo {res = Nothing, ty = TyTuple argTypes}
@@ -87,17 +103,12 @@ desugarSys :: [SystemImpl Typed] -> SemAnalyzer (SystemImpl Desugared)
 desugarSys group = do
    let fstImpl = head group
 
-   -- Flatten every entity's component patterns
-   let flattenClause impl =
-         L.forFlat impl.entities (\(EntityPattern bindings) -> map (.pat) bindings)
-            ++ fromMaybe [] impl.with
-
    let entityTypes = L.forFlat fstImpl.entities $ \(EntityPattern bindings) ->
          bindings |> map (\binding -> binding.pat |> patAnnotation |> (.ty))
    let withTypes = maybe [] (map ((.ty) . patAnnotation)) fstImpl.with
    let argTypes = entityTypes ++ withTypes
 
-   isExhaustive <- checkClausesExhaustive fstImpl.location argTypes (map flattenClause group)
+   isExhaustive <- checkClausesExhaustive fstImpl.location argTypes (map systemRow group)
 
    -- Tuple patterns and bodies
    let tupleAnn = DesugaredInfo {res = Nothing, ty = TyTuple argTypes}

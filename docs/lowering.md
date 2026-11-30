@@ -280,7 +280,7 @@ A type with one constructor whose fields are all zero-sized, such as `type Playe
 - **Arm order is preserved.** Specialization and default keep row order, and a leaf is always the first row that still matches. A `match` therefore behaves as if its arms were tried top to bottom.
 - **Evaluation order is explicit.** Arguments are evaluated left to right, then the call; `let` bindings are evaluated in order, before the body. Since the instructions are a list, this order is visible in KIRA and carried over to the generated code.
 - **Destinations instead of φ-nodes.** A `match` result is a slot assigned in each branch, not a value merged by φ as in SSA form. This maps directly to structured targets, and it lets a system write its result straight into a component.
-- **Exhaustiveness is checked before lowering.** `Exhaustive.hs` in the semantic analyzer uses the usefulness algorithm of [5] on the same kind of pattern matrix: a match is exhaustive when a row of wildcards added after its arms would match nothing new. Unlike the decision tree, it reports the missing values, e.g. `Some Square` or `(True, True)`. So for an accepted program, `DTFail` is unreachable, except for partial matches on a `@NonExhaustive` type.
+- **Exhaustiveness is checked before lowering.** `Exhaustive.hs` in the semantic analyzer uses the usefulness algorithm of [5] on the same kind of pattern matrix: a match is exhaustive when a row of wildcards added after its arms would match nothing new. Unlike the decision tree, it reports the missing values, e.g. `Some Square` or `(True, True)`. A `@NonExhaustive` type may have values that none of its constructors names, so only a wildcard covers it. So for an accepted program, `DTFail` is unreachable.
 - **One traversal.** Flattening, match compilation and monomorphization requests happen in one pass over each body. Desugaring and erasure are separate because they need the whole program: all clauses of a function, and all signatures, respectively.
 
 ## 10. Limitations and possible improvements
@@ -318,7 +318,7 @@ In the sense that matters: every operand is an atom, every intermediate result h
 The bound expression is already lowered to an atom, a name or a constant, so the variable can refer to that atom directly. An instruction would only copy it.
 
 **What happens when no arm matches?**
-The tree reaches `DTFail`, which produces no code. For an exhaustive `match` this point is unreachable, and a switch that covers every constructor is marked `exhaustive`, so the backend can say so. The checker rejects every other `match` (section 9), except a partial `match` on a `@NonExhaustive` type, where the result of an unmatched value is undefined.
+The tree reaches `DTFail`, which produces no code. For an exhaustive `match` this point is unreachable, and a switch that covers every constructor is marked `exhaustive`, so the backend can say so. The checker rejects every other `match` (section 9); a `match` on a `@NonExhaustive` type is accepted only with a wildcard arm, which gives the tree a default.
 
 **Why is monomorphization done during lowering?**
 Which instances exist is only known once calls are seen with their concrete types. Lowering is where those types are needed anyway, so instances are requested there and lowered from a worklist. Each instance is lowered once, and the instances it needs in turn are found the same way.

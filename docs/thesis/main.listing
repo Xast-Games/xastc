@@ -1,5 +1,3 @@
-type Option a = Some a | None;
-
-fn isSome (Option a) -> Bool;
-fn isSome (Some _) = True;
-fn isSome _ = False;
+fn nextHour (Int) -> Int;
+fn nextHour 23    = 0;
+fn nextHour other = other + 1;

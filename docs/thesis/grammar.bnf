@@ -65,7 +65,6 @@ ModifierBody  ::= "SharedVariant" "(" FnIdent ")"
                 | "Memoize"
                 | "Inline"
                 | "Deprecated" "(" StringLiteral ")"
-                | "SuppressUnreachable"
                 | "CompileTime"
                 | "Mode" "(" DispatchMode ")"
                 | "Label" "(" TypeIdent ")"
@@ -88,7 +87,7 @@ DispatchMode  ::= "Dynamic" | "Safe" | "Strict"
 (* Оголошення сигнатури; модифікатори дозволені лише тут. *)
 FuncDef       ::= { Modifier } "fn" FnIdent Params "->" Results ";"
 
-(* Один клоз функції, аргументи якого є шаблонами. *)
+(* Одна реалізація функції, аргументи якої є шаблонами. *)
 FuncImpl      ::= "fn" FnIdent { AtomPattern } "=" Expr ";"
 
 Params        ::= "(" [ MarkedType { "," MarkedType } ] ")"

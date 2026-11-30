@@ -6,11 +6,11 @@ import qualified Data.Set as S
 import qualified Data.Text as T
 import qualified Xast.Utils.List as L
 
-import Control.Monad (forM)
+import Control.Monad (forM, forM_, unless)
 
 import Data.Foldable (toList)
 import Data.Function (on)
-import Data.List (nubBy)
+import Data.List (inits, nubBy)
 import Data.Maybe (mapMaybe)
 import Data.Text (Text)
 
@@ -55,7 +55,7 @@ data Shape
 -- | The values a column can hold.
 data Signature
    = Closed [(Shape, Int)]  -- ^ every constructor with its arity, e.g. @True@, @False@
-   | Open [(Shape, Int)]    -- ^ a @NonExhaustive type: unnamed constructors may be left out
+   | Open [(Shape, Int)]    -- ^ a @NonExhaustive type: only a wildcard covers it
    | Unbounded              -- ^ literals, lists, generics: only a wildcard covers every value
 
 -- | A value that no row matches, e.g. @Some Square@.
@@ -66,48 +66,121 @@ data Witness
       , fields :: [Witness]
       }
 
-data Coverage = Coverage
-   { missing :: [[Witness]]  -- ^ one vector per uncovered value
-   , partial :: Bool         -- ^ values of a @NonExhaustive type were left out
-   }
-
-instance Semigroup Coverage where
-   (<>) :: Coverage -> Coverage -> Coverage
-   first <> second = Coverage
-      { missing = first.missing ++ second.missing
-      , partial = first.partial || second.partial
-      }
-
-instance Monoid Coverage where
-   mempty :: Coverage
-   mempty = Coverage { missing = [], partial = False }
+-- | One value per column that no row matches.
+type Uncovered = [Witness]
 
 -- | Checks one @match@: reports uncovered values, and tells whether every value is covered.
 checkMatchExhaustive :: Location -> Type -> [Pattern Typed] -> SemAnalyzer Bool
 checkMatchExhaustive location scrutineeType patterns =
-   checkRows location [scrutineeType] (map (: []) patterns)
+   checkRows location [scrutineeType] (map armRow patterns)
+
+-- | A @match@ arm as a row of one column, located at its pattern.
+armRow :: Pattern Typed -> Located [Pattern Typed]
+armRow pattern' = Located
+   { location = (patAnnotation pattern').location
+   , node     = [pattern']
+   }
 
 -- | Checks the clauses of a function or system, one column per parameter.
-checkClausesExhaustive :: Location -> [Type] -> [[Pattern Typed]] -> SemAnalyzer Bool
+checkClausesExhaustive
+   :: Location                     -- ^ where missing cases are reported
+   -> [Type]                       -- ^ the type of each parameter
+   -> [Located [Pattern Typed]]    -- ^ one row per clause, located where its warning goes
+   -> SemAnalyzer Bool
 checkClausesExhaustive = checkRows
+
+-- | Checks a @let@ or lambda parameter pattern: with no other arm, it must match every value.
+checkUndoubted
+   :: Type           -- ^ the type of the bound value
+   -> Pattern Typed
+   -> SemAnalyzer ()
+checkUndoubted boundType pattern' = do
+   invalid <- anyInvalid [boundType] [[pattern']]
+   -- an invalid type means an earlier error is already reported
+   unless invalid $ do
+      missing <- uncovered [boundType] [[toSpace pattern']]
+      unless (null missing) $
+         errSem SEDoubtfulPattern
+            { location     = (patAnnotation pattern').location
+            , missingCases = map renderVector missing
+            }
 
 checkRows
    :: Location
-   -> [Type]             -- ^ the type of each column
-   -> [[Pattern Typed]]  -- ^ one row per arm or clause
+   -> [Type]                       -- ^ the type of each column
+   -> [Located [Pattern Typed]]    -- ^ one row per arm or clause
    -> SemAnalyzer Bool
 checkRows location columnTypes rows = do
-   invalid <- anyInvalid columnTypes rows
+   invalid <- anyInvalid columnTypes (map (.node) rows)
    if invalid then
       -- an earlier error is already reported
       pure False
    else do
-      coverage <- uncovered columnTypes (map (map toSpace) rows)
-      case coverage.missing of
-         [] -> pure (not coverage.partial)
+      let spaceRows = map toSpaceRow rows
+          spaces = map (.node) spaceRows
+      reportUnreachable columnTypes spaceRows
+      missing <- uncovered columnTypes spaces
+      case missing of
+         [] -> pure True
          witnesses -> do
             errSem (SENonExhaustiveMatch location (map renderVector witnesses))
             pure False
+
+-- #### Reachability ####
+
+-- | Warns about every row that matches nothing the rows before it do not.
+reportUnreachable
+   :: [Type]              -- ^ the type of each column
+   -> [Located [Space]]   -- ^ rows, in order
+   -> SemAnalyzer ()
+reportUnreachable columnTypes rows = do
+   let patternRows = map (.node) rows
+       earlierRows = inits patternRows
+   forM_ (zip earlierRows rows) $ \(earlier, row) -> do
+      reachable <- useful columnTypes earlier row.node
+      unless reachable $
+         warnSem (SWUnreachableClause row.location)
+
+-- | Whether some value matches the row and none of the earlier rows.
+useful
+   :: [Type]      -- ^ the type of each column
+   -> [[Space]]   -- ^ the earlier rows
+   -> [Space]     -- ^ the row in question
+   -> SemAnalyzer Bool
+useful [] earlier [] =
+   pure (null earlier)
+useful (_ : restTypes) earlier (Built { shape, fieldTypes, fields } : rest) =
+   useful (fieldTypes ++ restTypes) (specialize shape (length fieldTypes) earlier) (fields ++ rest)
+useful (columnType : restTypes) earlier (Anything : rest) = do
+   signature <- signatureOf columnType
+   let heads = headShapes earlier
+   case signature of
+      -- the earlier rows name every constructor, so the row must add to one of them
+      Closed ctors | allNamed (map fst heads) ctors ->
+         usefulUnderAny restTypes earlier rest heads
+      _ -> useful restTypes (defaultRows earlier) rest
+-- a row of the wrong width is reported elsewhere
+useful _ _ _ =
+   pure True
+
+-- | Whether a wildcard followed by @rest@ is useful for one of the constructors.
+usefulUnderAny
+   :: [Type]              -- ^ the types of the columns after the wildcard
+   -> [[Space]]           -- ^ the earlier rows
+   -> [Space]             -- ^ the row after the wildcard
+   -> [(Shape, [Type])]   -- ^ the constructors, with the types of their fields
+   -> SemAnalyzer Bool
+usefulUnderAny restTypes earlier rest = \case
+   [] -> pure False
+   (shape, fieldTypes) : others -> do
+      let arity = length fieldTypes
+      found <- useful
+         (fieldTypes ++ restTypes)
+         (specialize shape arity earlier)
+         (replicate arity Anything ++ rest)
+      if found
+         then pure True
+         else usefulUnderAny restTypes earlier rest others
 
 anyInvalid :: [Type] -> [[Pattern Typed]] -> SemAnalyzer Bool
 anyInvalid columnTypes rows = do
@@ -123,6 +196,9 @@ containsInvalid = \case
    TyTuple elements -> any containsInvalid elements
    TyFn params results -> any containsInvalid (functionTypes params results)
    _                -> False
+
+toSpaceRow :: Located [Pattern Typed] -> Located [Space]
+toSpaceRow = fmap (map toSpace)
 
 toSpace :: Pattern Typed -> Space
 toSpace = \case
@@ -145,10 +221,10 @@ builtFrom shape subPatterns = Built
 uncovered
    :: [Type]     -- ^ the type of each column
    -> [[Space]]  -- ^ rows, in order
-   -> SemAnalyzer Coverage
+   -> SemAnalyzer [Uncovered]
 uncovered [] rows
-   | null rows = pure Coverage { missing = [[]], partial = False }
-   | otherwise = pure mempty
+   | null rows = pure [[]]
+   | otherwise = pure []
 uncovered (columnType : restTypes) rows = do
    signature <- signatureOf columnType
    let heads = headShapes rows
@@ -156,25 +232,34 @@ uncovered (columnType : restTypes) rows = do
    case signature of
       -- every constructor is named: each one is checked on its own
       Closed ctors | allNamed named ctors -> splitByHeads restTypes rows heads
-      Open ctors   | allNamed named ctors -> splitByHeads restTypes rows heads
 
-      Closed ctors | not (null heads) -> do
-         byHeads <- splitByHeads restTypes rows heads
-         others <- uncovered restTypes (defaultRows rows)
-         let missingCtors = L.forEach (unnamedCtors named ctors) $ \(shape, arity) ->
-               BuiltValue { shape = shape, fields = replicate arity AnyValue }
-         pure (byHeads <> prependEach missingCtors others)
+      Closed ctors | not (null heads) ->
+         uncoveredIncomplete restTypes rows heads (unnamedWitnesses named ctors)
 
-      Open _ | not (null heads) -> do
-         byHeads <- splitByHeads restTypes rows heads
-         others <- uncovered restTypes (defaultRows rows)
-         let leftOut = not (null others.missing) || others.partial
-         pure byHeads { partial = byHeads.partial || leftOut }
+      -- naming every constructor does not cover the type, so a wildcard is required
+      Open ctors | not (null heads) ->
+         uncoveredIncomplete restTypes rows heads (missingFromOpen named ctors)
 
       -- no constructor is named, or there are too many values to name
       _ -> do
          others <- uncovered restTypes (defaultRows rows)
          pure (prependEach [AnyValue] others)
+
+-- | The uncovered values when the first column's heads do not cover it on their own.
+uncoveredIncomplete
+   :: [Type]              -- ^ the types of the columns after the first
+   -> [[Space]]           -- ^ rows, in order
+   -> [(Shape, [Type])]   -- ^ the heads of the first column
+   -> [Witness]           -- ^ first values that no head matches
+   -> SemAnalyzer [Uncovered]
+uncoveredIncomplete restTypes rows heads unnamed = do
+   others <- uncovered restTypes (defaultRows rows)
+   if null others then
+      -- wildcard rows match under every head too, so the heads leave nothing uncovered
+      pure []
+   else do
+      byHeads <- splitByHeads restTypes rows heads
+      pure (byHeads ++ prependEach unnamed others)
 
 -- | Every constructor of a signature is at the head of some row.
 allNamed :: [Shape] -> [(Shape, Int)] -> Bool
@@ -185,6 +270,22 @@ unnamedCtors :: [Shape] -> [(Shape, Int)] -> [(Shape, Int)]
 unnamedCtors named ctors = ctors
    |> filter (\(shape, _) -> shape `notElem` named)
 
+-- | A value of each constructor that no row names, e.g. @Some _@.
+unnamedWitnesses :: [Shape] -> [(Shape, Int)] -> [Witness]
+unnamedWitnesses named ctors = ctors
+   |> unnamedCtors named
+   |> map anyValueOf
+
+-- | The value a constructor builds from any fields.
+anyValueOf :: (Shape, Int) -> Witness
+anyValueOf (shape, arity) = BuiltValue { shape = shape, fields = replicate arity AnyValue }
+
+-- | What a wildcard of an open type stands for: the unnamed constructors, or any value when all are named.
+missingFromOpen :: [Shape] -> [(Shape, Int)] -> [Witness]
+missingFromOpen named ctors = case unnamedWitnesses named ctors of
+   []        -> [AnyValue]
+   witnesses -> witnesses
+
 -- | The distinct shapes at the head of the rows, with the types of their fields.
 headShapes :: [[Space]] -> [(Shape, [Type])]
 headShapes rows =
@@ -194,13 +295,13 @@ headShapes rows =
    in nubBy ((==) `on` fst) heads
 
 -- | Checks the values built by each head shape separately.
-splitByHeads :: [Type] -> [[Space]] -> [(Shape, [Type])] -> SemAnalyzer Coverage
+splitByHeads :: [Type] -> [[Space]] -> [(Shape, [Type])] -> SemAnalyzer [Uncovered]
 splitByHeads restTypes rows heads = do
-   coverages <- forM heads $ \(shape, fieldTypes) -> do
+   missingByHead <- forM heads $ \(shape, fieldTypes) -> do
       let arity = length fieldTypes
-      coverage <- uncovered (fieldTypes ++ restTypes) (specialize shape arity rows)
-      pure coverage { missing = map (rebuild shape arity) coverage.missing }
-   pure (mconcat coverages)
+      missing <- uncovered (fieldTypes ++ restTypes) (specialize shape arity rows)
+      pure (map (rebuild shape arity) missing)
+   pure (concat missingByHead)
 
 -- | The rows that match a value built by @shape@, with its fields as new columns.
 specialize :: Shape -> Int -> [[Space]] -> [[Space]]
@@ -217,15 +318,14 @@ defaultRows = mapMaybe $ \case
    _               -> Nothing
 
 -- | Folds the first @arity@ witnesses back into the value built by @shape@.
-rebuild :: Shape -> Int -> [Witness] -> [Witness]
+rebuild :: Shape -> Int -> Uncovered -> Uncovered
 rebuild shape arity witnesses =
    let (fieldWitnesses, rest) = splitAt arity witnesses
    in BuiltValue { shape = shape, fields = fieldWitnesses } : rest
 
 -- | Puts each of @firsts@ in front of every uncovered vector.
-prependEach :: [Witness] -> Coverage -> Coverage
-prependEach firsts coverage = coverage
-   { missing = [first : vector | first <- firsts, vector <- coverage.missing] }
+prependEach :: [Witness] -> [Uncovered] -> [Uncovered]
+prependEach firsts vectors = [first : vector | first <- firsts, vector <- vectors]
 
 signatureOf :: Type -> SemAnalyzer Signature
 signatureOf columnType = resolve columnType >>= \case

@@ -700,7 +700,18 @@ instance PrintError TypeCheckError where
           report = errReport
             ("Non-exhaustive match: not covered " <> missingList)
             [ (toPosition pos len filename, This "Some values match no arm here") ]
-            [ Hint "Add arms for the missing cases, add a wildcard/variable arm, or mark the type @NonExhaustive." ]
+            [ Hint "Add arms for the missing cases or a wildcard/variable arm. A @NonExhaustive type always needs a wildcard arm." ]
+
+      in printReportAt filename report
+
+   printError (SEDoubtfulPattern loc missingCases) =
+      let Location pos _ len = loc
+          filename = sourceName pos
+          missingList = intercalate ", " (map (show . blue . unpack) missingCases)
+          report = errReport
+            ("Doubtful pattern: not covered " <> missingList)
+            [ (toPosition pos len filename, This "Some values do not match this pattern") ]
+            [ Hint "A `let` or lambda parameter pattern must match every value. Use `match` to handle the other cases." ]
 
       in printReportAt filename report
 
@@ -790,6 +801,15 @@ printWarning (SWFunctionGayness (Location pos _ len) ident args ) =
          [ (toPosition pos len filename, Where $ "This function has " <> show args <> " parameters")
          ]
          [ Hint "Consider reducing its gayness"]
+
+   in printReportAt filename report
+
+printWarning (SWUnreachableClause (Location pos _ len)) =
+   let filename = sourceName pos
+       report = warnReport
+         "Unreachable pattern"
+         [ (toPosition pos len filename, This "No value gets here") ]
+         [ Hint "The patterns before it match every value it does. Remove it, or move it up." ]
 
    in printReportAt filename report
 

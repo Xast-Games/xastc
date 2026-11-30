@@ -40,7 +40,6 @@ displayModifier = \case
    ModMemoize              -> "@Memoize"
    ModInline               -> "@Inline"
    ModDeprecated _         -> "@Deprecated"
-   ModSupUnreachable       -> "@SuppressUnreachable"
    ModCompileTime          -> "@CompileTime"
    ModCompDispatchMode _   -> "@Mode"
    ModLabel _              -> "@Label"
@@ -59,7 +58,6 @@ data Modifier
    | ModMemoize
    | ModInline
    | ModDeprecated Text
-   | ModSupUnreachable
    | ModCompileTime
    | ModCompDispatchMode ComponentDispatchMode
    | ModLabel Ident
@@ -89,7 +87,6 @@ modifierTargets = \case
    ModMemoize              -> [OnFunction]
    ModInline               -> [OnFunction, OnExternFunction]
    ModDeprecated _         -> [OnFunction]
-   ModSupUnreachable       -> [OnFunction]
    ModCompileTime          -> [OnFunction, OnExternFunction]
    ModCompDispatchMode _   -> [OnSystem]
    ModLabel _              -> [OnSystem]

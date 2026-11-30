@@ -376,6 +376,10 @@ data TypeCheckError
       { location     :: Location
       , missingCases :: [Text]  -- ^ values no arm matches, e.g. @Some Square@
       }
+   | SEDoubtfulPattern
+      { location     :: Location
+      , missingCases :: [Text]  -- ^ values the @let@ or lambda pattern does not match
+      }
    deriving Show
 
 instance ToSemError TypeCheckError where
@@ -394,6 +398,9 @@ data SemWarning
       { location  :: Location
       , name      :: Ident
       , argsCount :: Int
+      }
+   | SWUnreachableClause
+      { location :: Location  -- ^ the clause or the pattern of the arm
       }
    deriving Show
 

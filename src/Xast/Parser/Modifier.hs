@@ -8,8 +8,8 @@ import Text.Megaparsec
 
 import Xast.AST (Modifier (..), ModifierTarget (..), ComponentDispatchMode (..), displayModifier, displayTarget, modifierTargets)
 import Xast.Parser.Common (Parser, symbol)
-import Xast.Parser.Literal (stringLiteral)
 import Xast.Parser.Ident (fnIdent, typeIdent)
+import Xast.Parser.Literal (stringLiteral)
 
 failAt :: Int -> String -> Parser a
 failAt offset msg = region (const (FancyError offset (Set.singleton (ErrorFail msg)))) (fail msg)
@@ -20,7 +20,6 @@ modifier = "@" *> choice
    , ModMemoize            <$ symbol "Memoize"
    , ModInline             <$ symbol "Inline"
    , ModDeprecated         <$ symbol "Deprecated" <*> between (symbol "(") (symbol ")") (stringLiteral <?> "string literal")
-   , ModSupUnreachable     <$ symbol "SuppressUnreachable"
    , ModCompileTime        <$ symbol "CompileTime"
    , ModCompDispatchMode   <$ symbol "Mode" <*> between (symbol "(") (symbol ")") compDispatchMode
    , ModLabel              <$ symbol "Label" <*> between (symbol "(") (symbol ")") (typeIdent <?> "CamelCase system pipeline label ident")

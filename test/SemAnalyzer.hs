@@ -10,8 +10,11 @@ import Control.Monad (unless)
 import Control.Monad.Except (runExceptT)
 
 import Data.Either (lefts, rights)
+import Data.IORef (modifyIORef, newIORef, readIORef)
 import Data.List (intercalate)
 import Data.Text (Text)
+
+import System.Timeout (timeout)
 
 import Test.HUnit
 
@@ -40,6 +43,7 @@ tests = TestList
    , TestLabel "Intrinsic constraints" constraintTests
    , TestLabel "Intrinsic declarations" intrinsicDeclarationTests
    , TestLabel "Match exhaustiveness" exhaustivenessTests
+   , TestLabel "Unreachable patterns" reachabilityTests
    , TestLabel "Unique variants"      uniqueVariantTests
    , TestLabel "Copyability"          copyabilityTests
    , TestLabel "Copy requirements"    copyRequirementTests
@@ -594,6 +598,9 @@ exhaustivenessTests = TestList
       , "fn f n = match n with 1 -> 10, 2 -> 20;"
       ]
 
+   , named "many columns with a catch-all clause are checked quickly" $
+      assertAnalyzesWithin 10 $ inModule $ diagonalClauses 30
+
    , named "clauses covering nested constructors" $ assertAnalyzes $ inModule
       [ "type Shape = Square | Circle;"
       , "type Slot = Full Shape | Empty;"
@@ -603,12 +610,110 @@ exhaustivenessTests = TestList
       , "fn f _ _ = 3;"
       ]
 
-   , named "partial match on a @NonExhaustive type" $ assertAnalyzes $ inModule
+   , named "partial match on a @NonExhaustive type" $ assertRejected isNonExhaustiveMatch $ inModule
       [ "@NonExhaustive type Key = Up | Down;"
       , "fn f (Key) -> Int;"
       , "fn f k = match k with Up -> 1;"
       ]
+
+   , named "every constructor of a @NonExhaustive type without a wildcard" $ assertRejected isNonExhaustiveMatch $ inModule
+      [ "@NonExhaustive type Key = Up | Down;"
+      , "fn f (Key) -> Int;"
+      , "fn f k = match k with Up -> 1, Down -> 2;"
+      ]
+
+   , named "a @NonExhaustive type with a wildcard" $ assertAnalyzes $ inModule
+      [ "@NonExhaustive type Key = Up | Down;"
+      , "fn f (Key) -> Int;"
+      , "fn f k = match k with Up -> 1, _ -> 2;"
+      ]
+
+   , named "nested @NonExhaustive type without a wildcard" $ assertRejected isNonExhaustiveMatch $ inModule
+      [ "@NonExhaustive type Key = Up | Down;"
+      , "type Press = Press Key;"
+      , "fn f (Press) -> Int;"
+      , "fn f (Press Up) = 1;"
+      , "fn f (Press Down) = 2;"
+      ]
+
+   , named "let with a tuple pattern" $ assertAnalyzes $ inModule
+      [ "fn f () -> Int;"
+      , "fn f = let (a, _) = (1, 2) in a;"
+      ]
+
+   , named "let with the only constructor of a type" $ assertAnalyzes $ inModule
+      [ "type Wrap = Wrap Int;"
+      , "fn f (Wrap) -> Int;"
+      , "fn f w = let (Wrap n) = w in n;"
+      ]
+
+   , named "let with one of several constructors" $ assertRejected isDoubtfulPattern $ inModule
+      [ "type Slot = Full Int | Empty;"
+      , "fn f (Slot) -> Int;"
+      , "fn f s = let (Full n) = s in n;"
+      ]
+
+   , named "let with a doubtful pattern inside a tuple" $ assertRejected isDoubtfulPattern $ inModule
+      [ "fn f (Bool) -> Int;"
+      , "fn f b = let (True, n) = (b, 1) in n;"
+      ]
+
+   , named "let with a list pattern" $ assertRejected isDoubtfulPattern $ inModule
+      [ "extern type List a;"
+      , "fn f () -> Int;"
+      , "fn f = let [a, b] = [1, 2] in a;"
+      ]
+
+   , named "let with a literal pattern" $ assertRejected isDoubtfulPattern $ inModule
+      [ "fn f (Int) -> Int;"
+      , "fn f n = let 5 = n in 1;"
+      ]
+
+   , named "later let with a doubtful pattern" $ assertRejected isDoubtfulPattern $ inModule
+      [ "fn f (Bool) -> Int;"
+      , "fn f b = let a = 1, let False = b in a;"
+      ]
+
+   , named "let with the only constructor of a @NonExhaustive type" $ assertRejected isDoubtfulPattern $ inModule
+      [ "@NonExhaustive type Wrap = Wrap Int;"
+      , "fn f (Wrap) -> Int;"
+      , "fn f w = let (Wrap n) = w in n;"
+      ]
+
+   , named "lambda parameter with one of several constructors" $ assertRejected isDoubtfulPattern $ inModule
+      [ "type Slot = Full Int | Empty;"
+      , "fn f (Slot) -> Int;"
+      , "fn f s = (.\\(Full n) -> n) s;"
+      ]
+
+   , named "second lambda parameter with a literal" $ assertRejected isDoubtfulPattern $ inModule
+      [ "fn f () -> Int;"
+      , "fn f = (.\\x 5 -> x) 1 2;"
+      ]
    ]
+
+-- | For each parameter a clause that wants @True@ there, then a catch-all.
+--   Splitting covered columns by constructor takes time exponential in the width.
+diagonalClauses
+   :: Int     -- ^ the number of parameters
+   -> [Text]
+diagonalClauses width =
+   let parameterTypes = T.intercalate ", " (replicate width "Bool")
+       signature = "fn f (" <> parameterTypes <> ") -> Int;"
+       diagonal = map (diagonalClause width) [0 .. width - 1]
+       catchAll = clauseOf (replicate width "_")
+   in signature : diagonal ++ [catchAll]
+
+diagonalClause
+   :: Int   -- ^ the number of parameters
+   -> Int   -- ^ the parameter that wants @True@
+   -> Text
+diagonalClause width column =
+   let patternAt position = if position == column then "True" else "_"
+   in clauseOf (map patternAt [0 .. width - 1])
+
+clauseOf :: [Text] -> Text
+clauseOf patterns = "fn f " <> T.unwords patterns <> " = 1;"
 
 parameterModeTests :: Test
 parameterModeTests = TestList
@@ -784,6 +889,17 @@ assertAnalyzes :: [Text] -> Assertion
 assertAnalyzes sources = analyze sources >>= \case
    Left errors -> assertFailure ("unexpected errors: " <> show errors)
    Right _     -> pure ()
+
+-- | The analysis accepts the program before the time limit.
+assertAnalyzesWithin
+   :: Int     -- ^ the limit in seconds
+   -> [Text]
+   -> Assertion
+assertAnalyzesWithin seconds sources = do
+   finished <- timeout (seconds * 1000000) (assertAnalyzes sources)
+   case finished of
+      Just () -> pure ()
+      Nothing -> assertFailure ("the analysis took more than " <> show seconds <> " seconds")
 
 -- | The analysis rejects the program with at least one error satisfying the predicate.
 --   Errors carry source locations, so tests match on the kind of error.
@@ -1060,6 +1176,9 @@ isNotARecordType = \case { SETypeCheckError (SENotARecordType {}) -> True; _ -> 
 isInvalidTupleIndex = \case { SETypeCheckError (SEInvalidTupleIndex {}) -> True; _ -> False }
 isNonExhaustiveMatch = \case { SETypeCheckError (SENonExhaustiveMatch {}) -> True; _ -> False }
 
+isDoubtfulPattern :: SemError -> Bool
+isDoubtfulPattern = \case { SETypeCheckError (SEDoubtfulPattern {}) -> True; _ -> False }
+
 -- #### COPY REQUIREMENTS ####
 
 copyRequirementTests :: Test
@@ -1108,3 +1227,89 @@ decisionsIn = \case
    ExpVar { info }    -> maybe [] pure info.decision
    ExpMatch { match } -> concatMap (decisionsIn . (.body)) match.matches
    _                  -> []
+
+-- #### UNREACHABLE PATTERNS ####
+
+reachabilityTests :: Test
+reachabilityTests = TestList
+   [ named "a wildcard after every constructor" $ assertUnreachable 1
+      [ "fn f (Bool) -> Int;", "fn f True = 1;", "fn f False = 2;", "fn f _ = 3;" ]
+
+   , named "a clause after a wildcard" $ assertUnreachable 1
+      [ "fn f (Bool) -> Int;", "fn f _ = 3;", "fn f True = 1;" ]
+
+   , named "every clause after a wildcard" $ assertUnreachable 2
+      [ "fn f (Bool) -> Int;", "fn f _ = 3;", "fn f True = 1;", "fn f False = 2;" ]
+
+   , named "a repeated clause" $ assertUnreachable 1
+      [ "fn f (Bool) -> Int;", "fn f True = 1;", "fn f True = 2;", "fn f False = 0;" ]
+
+   , named "a redundant match arm" $ assertUnreachable 1
+      [ "fn f (Bool) -> Int;", "fn f b = match b with True -> 1, False -> 2, _ -> 3;" ]
+
+   , named "overlapping clauses that each add values" $ assertUnreachable 0
+      [ "fn f (Bool, Bool) -> Int;"
+      , "fn f True True = 1;"
+      , "fn f _ True = 2;"
+      , "fn f True _ = 3;"
+      , "fn f _ _ = 4;"
+      ]
+
+   , named "a clause covered by two earlier ones together" $ assertUnreachable 1
+      [ "fn f (Bool, Bool) -> Int;"
+      , "fn f True _ = 1;"
+      , "fn f False _ = 2;"
+      , "fn f _ True = 3;"
+      ]
+
+   , named "a nested pattern covered by an earlier one" $ assertUnreachable 1
+      [ "type Opt a = Some a | Nope;"
+      , "fn f (Opt Bool) -> Int;"
+      , "fn f (Some True) = 1;"
+      , "fn f (Some _) = 2;"
+      , "fn f (Some False) = 3;"
+      , "fn f Nope = 4;"
+      ]
+
+   , named "a repeated literal" $ assertUnreachable 1
+      [ "fn f (Int) -> Int;", "fn f 1 = 1;", "fn f 1 = 2;", "fn f _ = 0;" ]
+
+   , named "the wildcard of a @NonExhaustive type" $ assertUnreachable 0
+      [ "@NonExhaustive type Key = Up | Down;"
+      , "fn f (Key) -> Int;"
+      , "fn f Up = 1;"
+      , "fn f Down = 2;"
+      , "fn f _ = 3;"
+      ]
+
+   , named "a repeated system clause" $ assertUnreachable 1
+      [ "type Pos = Pos Bool;"
+      , "system Move #(Pos) -> ();"
+      , "system Move _ = ();"
+      , "system Move (Pos True) = ();"
+      ]
+   ]
+
+-- | The analysis accepts the program and warns about this many unreachable patterns.
+assertUnreachable :: Int -> [Text] -> Assertion
+assertUnreachable expected declarations = do
+   collected <- newIORef []
+   let programs = rights (parseProgram "<test>" <$> inModule declarations)
+   let packages = M.fromList [ (program.moduleDef.name, stdPackageName) | program <- programs ]
+   result <- runExceptT $
+      fullAnalysis
+         (\warnings -> modifyIORef collected (++ warnings))
+         (const (const (pure ())))
+         programs
+         packages
+         Target64
+   warnings <- readIORef collected
+   case result of
+      Left errors -> assertFailure ("unexpected errors: " <> show errors)
+      Right _     -> do
+         let unreachableWarnings = filter isUnreachableWarning warnings
+         assertEqual "parsed modules" 1 (length programs)
+         assertEqual "unreachable patterns" expected (length unreachableWarnings)
+
+isUnreachableWarning :: SemWarning -> Bool
+isUnreachableWarning = \case { SWUnreachableClause {} -> True; _ -> False }
