@@ -74,11 +74,11 @@ inferType imports expression = case expression of
             pure TyInvalid
       pure $ ExpCon (TypedInfo location exprType maybeResolution) (Just alias) name
 
-   ExpApp (ResolvedInfo location maybeResolution) applicant operand -> do
-      applicant' <- inferType imports applicant
-      operand'   <- inferType imports operand
-      exprType <- applyTypes location (typeOf applicant') (typeOf operand')
-      pure $ ExpApp (TypedInfo location exprType maybeResolution) applicant' operand'
+   ExpApp (ResolvedInfo location maybeResolution) head' operand -> do
+      typedHead    <- inferType imports head'
+      typedOperand <- inferType imports operand
+      exprType <- applyTypes location (typeOf typedHead) (typeOf typedOperand)
+      pure $ ExpApp (TypedInfo location exprType maybeResolution) typedHead typedOperand
 
    ExpTuple (ResolvedInfo location maybeResolution) elements -> do
       typedElements <- mapM (inferType imports) elements

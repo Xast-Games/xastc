@@ -1,1 +1,1 @@
-type Option a = Some a | None;
+let f = add 2 in f 3

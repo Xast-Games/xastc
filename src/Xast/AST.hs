@@ -220,7 +220,7 @@ data Expr a
    | ExpList { info :: a, elements :: [Expr a] }                     -- [a, 12, b, c]
    | ExpLit { info :: a, literal :: Literal }                        -- "abc", 12
    | ExpLambda { info :: a, lambda :: Lambda a }                     -- .\x y -> x + y
-   | ExpApp { info :: a, operand :: Expr a, applicant :: Expr a }    -- Just 12, func a b
+   | ExpApp { info :: a, head :: Expr a, operand :: Expr a }         -- Just 12, func a b
    | ExpLetIn { info :: a, letIn :: LetIn a }                        -- let a = 1 and let b = 2 in ...
    | ExpMatch { info :: a, match :: Match a }                        -- match EXPR of
    | ExpIfThen { info :: a, ifThenElse :: IfThenElse a }             -- if ... then ... else ...
@@ -235,20 +235,20 @@ applicationSpine expr = go expr []
    where 
       go :: Expr a -> [Expr a] -> (Expr a, [Expr a])
       go e accumulator = case e of
-         ExpApp _ operand applicant -> 
-            go operand (applicant : accumulator)
-         callee -> 
-            (callee, accumulator)
+         ExpApp _ head' operand -> 
+            go head' (operand : accumulator)
+         head' -> 
+            (head', accumulator)
 
 applicationSpineInfos :: Expr a -> (Expr a, [(a, Expr a)])
 applicationSpineInfos expr = go expr []
    where
       go :: Expr a -> [(a, Expr a)] -> (Expr a, [(a, Expr a)])
       go e accumulator = case e of
-         ExpApp { info, operand, applicant } -> 
-            go operand ((info, applicant) : accumulator)
-         callee -> 
-            (callee, accumulator)
+         ExpApp { info, head = head', operand } -> 
+            go head' ((info, operand) : accumulator)
+         head' -> 
+            (head', accumulator)
 
 data Getter
    = GetField FieldName
@@ -757,8 +757,8 @@ typename (TyFn params results) =
          [single] -> markedName single
          _        -> "(" ++ intercalate ", " (map markedName results) ++ ")"
    in "fn(" ++ intercalate ", " (map markedName params) ++ ") -> " ++ shownResults
-typename (TyApp applicant operand) =
-   let (headTy, args) = tyAppSpine applicant operand
+typename (TyApp head' operand) =
+   let (headTy, args) = tyAppSpine head' operand
    in unwords (typename headTy : map typenameArg args)
 typename (TyVar n) = "t" ++ show (n `mod` 10)
 typename (TyInt TyNumber) = "number"
@@ -772,10 +772,10 @@ markedName marked = case marked.mark of
    Read -> typename marked.ty
 
 tyAppSpine :: Type -> Type -> (Type, [Type])
-tyAppSpine (TyApp applicant' operand') operand =
-   let (headTy, args) = tyAppSpine applicant' operand'
+tyAppSpine (TyApp innerHead innerOperand) operand =
+   let (headTy, args) = tyAppSpine innerHead innerOperand
    in (headTy, args ++ [operand])
-tyAppSpine applicant operand = (applicant, [operand])
+tyAppSpine head' operand = (head', [operand])
 
 typenameArg :: Type -> String
 typenameArg ty

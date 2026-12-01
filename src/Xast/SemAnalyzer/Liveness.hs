@@ -392,8 +392,8 @@ applyOne
    :: Expr LivenessAnalyzed
    -> (Desugared, Expr LivenessAnalyzed)
    -> Expr LivenessAnalyzed
-applyOne operand (info, applicant) =
-   ExpApp { info = livenessInfo Nothing info, .. }
+applyOne head' (info, operand) =
+   ExpApp { info = livenessInfo Nothing info, head = head', operand = operand }
 
 patternNames :: Pattern a -> [VarName]
 patternNames = \case
