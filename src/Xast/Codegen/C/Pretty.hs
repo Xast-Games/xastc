@@ -184,10 +184,19 @@ prettyStmt = \case
             ]
 
 
+-- | A C constant without a suffix is signed, and has no @-@ of its own.
+--   So a value above @INT64_MAX@ gets a suffix, and the lowest @int64_t@,
+--   whose digits fit no signed type, is written as a subtraction.
+prettyIntLit :: Integer -> Doc ann
+prettyIntLit value
+   | value == -9223372036854775808 = "(-9223372036854775807LL - 1)"
+   | value > 9223372036854775807   = pretty value <> "ULL"
+   | otherwise                     = pretty value
+
 prettyExpr :: CExpr -> Doc ann
 prettyExpr = \case
    CVar name             -> pretty name
-   CIntLit int           -> pretty int
+   CIntLit int           -> prettyIntLit int
    CFloatLit float       -> pretty float
    CInvoke caller args   -> prettyExpr caller <> encloseSep "(" ")" ", " (map prettyCArg args)
    CBinary op left right -> prettyOperand left <+> prettyBinOp op <+> prettyOperand right

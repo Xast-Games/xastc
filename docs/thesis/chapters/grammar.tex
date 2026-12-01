@@ -171,7 +171,7 @@
 
 <PowExpr> ::= <UnaryExpr> [ \lit{**} <PowExpr> ] \hfill{\itshape\small правоасоціативний}
 
-<UnaryExpr> ::= \{ \lit{!} | \lit{-} \} <Term> \hfill{\itshape\small префіксний}
+<UnaryExpr> ::= [ \lit{!} | \lit{-} ] <Term> \hfill{\itshape\small префіксний}
 
 <CompareOp> ::= \lit{==} | \lit{!=} | \lit{\textless{}=} | \lit{\textgreater{}=} | \lit{\textless{}} | \lit{\textgreater{}}
 
@@ -227,6 +227,7 @@
   \alt <TypeIdent> \hfill{\itshape\small конструктор без полів}
   \alt \lit{[} [ <Pattern> \{ \lit{,} <Pattern> \} ] \lit{]}
   \alt <Literal>
+  \alt \lit{-} <NumericLiteral> \hfill{\itshape\small від\textquotesingle{}ємне число}
 
 \end{grammar}
 
@@ -236,7 +237,9 @@
 
 <Literal> ::= <StringLiteral>
   \alt <CharLiteral>
-  \alt <FloatLiteral>
+  \alt <NumericLiteral>
+
+<NumericLiteral> ::= <FloatLiteral>
   \alt <DoubleLiteral>
   \alt <IntLiteral>
 

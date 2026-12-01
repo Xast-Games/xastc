@@ -122,7 +122,8 @@ test-suite xastc-test
     other-modules:
         Parser,
         SemAnalyzer,
-        EraseZero
+        EraseZero,
+        Codegen
     build-depends:
         base ^>=4.18.3.0,
         mtl ^>=2.3.1,

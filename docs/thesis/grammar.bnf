@@ -183,7 +183,8 @@ ShiftExpr     ::= AddExpr { ( "<<" | ">>" ) AddExpr }        (* лівоасоц
 AddExpr       ::= MulExpr { ( "+" | "-" ) MulExpr }          (* лівоасоціативний *)
 MulExpr       ::= PowExpr { ( "*" | "/" | "%" ) PowExpr }    (* лівоасоціативний *)
 PowExpr       ::= UnaryExpr [ "**" PowExpr ]                 (* правоасоціативний *)
-UnaryExpr     ::= { "!" | "-" } Term                         (* префіксний *)
+(* "-" одразу перед числом є частиною літерала, а не оператором. *)
+UnaryExpr     ::= [ "!" | "-" ] Term                         (* префіксний *)
 
 CompareOp     ::= "==" | "!=" | "<=" | ">=" | "<" | ">"
 
@@ -241,6 +242,7 @@ AtomPattern   ::= "(" [ Pattern { "," Pattern } ] ")"        (* (), (p), (p1, p2
                 | TypeIdent                                  (* конструктор без полів *)
                 | "[" [ Pattern { "," Pattern } ] "]"
                 | Literal
+                | "-" NumericLiteral                         (* від'ємне число *)
 
 
 (* ---------------------------------------------------------------------
@@ -249,7 +251,9 @@ AtomPattern   ::= "(" [ Pattern { "," Pattern } ] ")"        (* (), (p), (p1, p2
 
 Literal       ::= StringLiteral
                 | CharLiteral
-                | FloatLiteral
+                | NumericLiteral
+
+NumericLiteral ::= FloatLiteral
                 | DoubleLiteral
                 | IntLiteral
 

@@ -1748,11 +1748,73 @@ integerTests = TestList
       , TestCase $ assertFails literal "10."
       ]
 
-   , TestLabel "a minus is an operator applied to the literal" $ TestCase $
-      assertParses expr "-1" $
+   , TestLabel "a minus before a number is part of the literal" $ TestList
+      [ TestCase $ assertParses expr "-1" (ExpLit info (LitInt (int (-1))))
+      , TestCase $ assertParses expr "- 1" (ExpLit info (LitInt (int (-1))))
+      , TestCase $ assertParses expr "-128b" (ExpLit info (LitInt (suffixed Byte (-128))))
+      , TestCase $ assertParses expr "-0xff_l" (ExpLit info (LitInt (suffixed Long (-255))))
+      , TestCase $ assertParses expr "-2.5" (ExpLit info (LitDouble (-2.5)))
+      , TestCase $ assertParses expr "-2.5f" (ExpLit info (LitFloat (-2.5)))
+      , TestCase $ assertParses expr "-(1)" (ExpLit info (LitInt (int (-1))))
+      , TestCase $ assertParses expr "-(-5)" (ExpLit info (LitInt (int 5)))
+      ]
+
+   , TestLabel "a minus before anything else applies opNeg" $ TestList
+      [ TestCase $ assertParses expr "-x" $
+         negated (ExpVar info Nothing (Ident "x"))
+      , TestCase $ assertParses expr "-f 1" $
+         negated (ExpApp info (ExpVar info Nothing (Ident "f")) (ExpLit info (LitInt (int 1))))
+      , TestCase $ assertParses expr "-'a'" $
+         negated (ExpLit info (LitChar 'a'))
+      ]
+
+   , TestLabel "a minus between two expressions is a subtraction" $ TestList
+      [ TestCase $ assertParses expr "a - 1" (subtraction "a" (int 1))
+      , TestCase $ assertParses expr "a -1" (subtraction "a" (int 1))
+      ]
+
+   , TestLabel "a negative argument needs parentheses" $ TestCase $
+      assertParses expr "f (-1)" $
          ExpApp info
-            (ExpVar info Nothing (Ident "opNeg"))
-            (ExpLit info (LitInt (int 1)))
+            (ExpVar info Nothing (Ident "f"))
+            (ExpLit info (LitInt (int (-1))))
+
+   , TestLabel "negative number patterns" $ TestList
+      [ TestCase $ assertParses pattern' "-1" (PatLit info (LitInt (int (-1))))
+      , TestCase $ assertParses pattern' "- 1" (PatLit info (LitInt (int (-1))))
+      , TestCase $ assertParses pattern' "-128b" (PatLit info (LitInt (suffixed Byte (-128))))
+      , TestCase $ assertParses pattern' "-2.5" (PatLit info (LitDouble (-2.5)))
+      , TestCase $ assertParses pattern' "-2.5f" (PatLit info (LitFloat (-2.5)))
+      , TestCase $ assertParses pattern' "Some -1" $
+         PatCon info (Ident "Some") [PatLit info (LitInt (int (-1)))]
+      , TestCase $ assertParses pattern' "(x, -1)" $
+         PatTuple info [PatVar info (Ident "x"), PatLit info (LitInt (int (-1)))]
+      ]
+
+   , TestLabel "only a number may follow a minus in a pattern" $ TestList
+      [ TestCase $ assertFails pattern' "-x"
+      , TestCase $ assertFails pattern' "-'a'"
+      , TestCase $ assertFails pattern' "-(1)"
+      , TestCase $ assertFails pattern' "--1"
+      , TestCase $ assertFails pattern' "-0b102"
+      ]
+
+   -- the pattern parser must leave `->` alone
+   , TestLabel "an arrow after patterns is not a minus" $ TestList
+      [ TestCase $ assertParses expr ".\\x -> x" $
+         ExpLambda info (Lambda (params [PatVar info (Ident "x")]) (ExpVar info Nothing (Ident "x")))
+      , TestCase $ assertParses expr "match x with Some y -> y, -1 -> -2" $
+         ExpMatch info (Match
+            (ExpVar info Nothing (Ident "x"))
+            [ MatchWing
+               (PatCon info (Ident "Some") [PatVar info (Ident "y")])
+               (ExpVar info Nothing (Ident "y"))
+            , MatchWing
+               (PatLit info (LitInt (int (-1))))
+               (ExpLit info (LitInt (int (-2))))
+            ]
+            False)
+      ]
 
    , TestLabel "suffixed literals as arguments" $ TestCase $
       assertParses expr "f 1ul 0xff_ub" $
@@ -1808,6 +1870,17 @@ integerTests = TestList
                (ExpLit info (LitInt (int 1))))
             (ExpLit info (LitInt (int 2)))
    ]
+
+-- | @opNeg@ applied to an expression.
+negated :: Expr Parsed -> Expr Parsed
+negated = ExpApp info (ExpVar info Nothing (Ident "opNeg"))
+
+-- | A variable minus an integer.
+subtraction :: Text -> IntLiteral -> Expr Parsed
+subtraction variable number =
+   let operator = ExpVar info Nothing (Ident "opSub")
+       left = ExpVar info Nothing (Ident variable)
+   in ExpApp info (ExpApp info operator left) (ExpLit info (LitInt number))
 
 expressionFailure :: Text -> Test
 expressionFailure input =

@@ -9,6 +9,7 @@ import Control.Monad (zipWithM)
 
 import Xast.AST
 import Xast.Error.Types
+import Xast.SemAnalyzer.IntBounds (checkLiteralBounds)
 import Xast.SemAnalyzer.Monad
 import Xast.SemAnalyzer.Query
 import Xast.SemAnalyzer.TypeUtils (ctorType, listType, literalType)
@@ -30,6 +31,7 @@ inferPattern imports ty pattern = case pattern of
       pure (PatWildcard (TypedInfo location ty maybeResolution), M.empty)
 
    PatLit (ResolvedInfo location maybeResolution) literal -> do
+      checkLiteralBounds literal location
       literalTy <- literalType imports literal
       unify location ty literalTy
       pure (PatLit (TypedInfo location ty maybeResolution) literal, M.empty)

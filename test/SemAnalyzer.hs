@@ -44,6 +44,7 @@ tests = TestList
    , TestLabel "Intrinsic declarations" intrinsicDeclarationTests
    , TestLabel "Match exhaustiveness" exhaustivenessTests
    , TestLabel "Unreachable patterns" reachabilityTests
+   , TestLabel "Integer bounds"       integerBoundsTests
    , TestLabel "Unique variants"      uniqueVariantTests
    , TestLabel "Copyability"          copyabilityTests
    , TestLabel "Copy requirements"    copyRequirementTests
@@ -714,6 +715,63 @@ diagonalClause width column =
 
 clauseOf :: [Text] -> Text
 clauseOf patterns = "fn f " <> T.unwords patterns <> " = 1;"
+
+integerBoundsTests :: Test
+integerBoundsTests = TestList
+   -- the prelude has no `opNeg`, so a negative literal must not need it
+   [ named "a negative literal" $ assertAnalyzes $ inModule
+      [ "fn f () -> Int;", "fn f = -1;" ]
+
+   , named "the lowest value of a type" $ assertAnalyzes $ inModule
+      [ "extern type Byte;", "fn f () -> Byte;", "fn f = -128b;" ]
+
+   , named "the lowest Long" $ assertAnalyzes $ inModule
+      [ "extern type Long;", "fn f () -> Long;", "fn f = -9223372036854775808l;" ]
+
+   , named "one below the lowest value" $ assertRejected isIntegerOutOfBounds $ inModule
+      [ "extern type Byte;", "fn f () -> Byte;", "fn f = -129b;" ]
+
+   , named "the negated lowest value" $ assertRejected isIntegerOutOfBounds $ inModule
+      [ "extern type Byte;", "fn f () -> Byte;", "fn f = -(-128b);" ]
+
+   , named "a negative unsigned literal" $ assertRejected isIntegerOutOfBounds $ inModule
+      [ "extern type UInt;", "fn f () -> UInt;", "fn f = -5u;" ]
+
+   , named "negative number patterns" $ assertAnalyzes $ inModule
+      [ "fn f (Int) -> Int;"
+      , "fn f -1 = 1;"
+      , "fn f x = match x with -2147483648 -> 2, _ -> 3;"
+      ]
+
+   , named "a clause pattern out of range" $ assertRejected isIntegerOutOfBounds $ inModule
+      [ "extern type UByte;", "fn f (UByte) -> Int;", "fn f 300ub = 1;", "fn f _ = 0;" ]
+
+   , named "a negative unsigned pattern" $ assertRejected isIntegerOutOfBounds $ inModule
+      [ "extern type UInt;", "fn f (UInt) -> Int;", "fn f -5u = 1;", "fn f _ = 0;" ]
+
+   , named "a match pattern out of range" $ assertRejected isIntegerOutOfBounds $ inModule
+      [ "fn f (Int) -> Int;", "fn f x = match x with 2147483648 -> 1, _ -> 0;" ]
+
+   , named "a nested pattern out of range" $ assertRejected isIntegerOutOfBounds $ inModule
+      [ "extern type Byte;"
+      , "type Wrap = Wrap Byte;"
+      , "fn f (Wrap) -> Int;"
+      , "fn f (Wrap -129b) = 1;"
+      , "fn f _ = 0;"
+      ]
+
+   , named "a let pattern out of range" $ assertRejected isIntegerOutOfBounds $ inModule
+      [ "fn f (Int) -> Int;", "fn f x = let 2147483648 = x in 1;" ]
+
+   , named "a lambda pattern out of range" $ assertRejected isIntegerOutOfBounds $ inModule
+      [ "fn f () -> Int;", "fn f = (.\\2147483648 -> 1) 1;" ]
+
+   , named "negative and positive patterns differ" $ assertUnreachable 0
+      [ "fn f (Int) -> Int;", "fn f -1 = 1;", "fn f 1 = 2;", "fn f _ = 0;" ]
+
+   , named "a repeated negative pattern" $ assertUnreachable 1
+      [ "fn f (Int) -> Int;", "fn f -1 = 1;", "fn f -1 = 2;", "fn f _ = 0;" ]
+   ]
 
 parameterModeTests :: Test
 parameterModeTests = TestList

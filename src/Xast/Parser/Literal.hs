@@ -1,3 +1,4 @@
+{-# LANGUAGE LambdaCase #-}
 {-# LANGUAGE OverloadedStrings #-}
 {-# LANGUAGE RecordWildCards #-}
 module Xast.Parser.Literal where
@@ -7,19 +8,40 @@ import qualified Text.Megaparsec.Char.Lexer as L
 import Data.Text (Text, pack)
 
 import Text.Megaparsec
-import Text.Megaparsec.Char (alphaNumChar, char, char', string, string')
+import Text.Megaparsec.Char (alphaNumChar, char, char', digitChar, string, string')
 
 import Xast.AST
-import Xast.Parser.Common (Parser, lexeme)
+import Xast.Parser.Common (Parser, lexeme, symbol)
 
 literal :: Parser Literal
 literal = choice
    [ LitString <$> stringLiteral
    , LitChar   <$> charLiteral
-   , LitFloat  <$> floatLiteral
+   , numericLiteral
+   ]
+
+numericLiteral :: Parser Literal
+numericLiteral = choice
+   [ LitFloat  <$> floatLiteral
    , LitDouble <$> doubleLiteral
    , LitInt    <$> intLiteral
    ]
+
+-- | A number with a @-@ before it, as written in a pattern.
+negativeLiteral :: Parser Literal
+negativeLiteral = do
+   _ <- try (symbol "-" <* lookAhead digitChar)
+   number <- numericLiteral
+   maybe empty pure (negateLiteral number)
+
+-- | The literal of the opposite sign, if it is a number.
+negateLiteral :: Literal -> Maybe Literal
+negateLiteral = \case
+   LitInt integer    -> Just (LitInt IntLiteral { kind = integer.kind, value = negate integer.value })
+   LitFloat number   -> Just (LitFloat (negate number))
+   LitDouble number  -> Just (LitDouble (negate number))
+   LitString _       -> Nothing
+   LitChar _         -> Nothing
 
 -- | Fails when a letter, digit or underscore is stuck to a number, e.g. @0b102@.
 numberEnd :: Parser ()

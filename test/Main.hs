@@ -1,5 +1,6 @@
 module Main (main) where
    
+import qualified Codegen
 import qualified EraseZero
 import qualified Parser
 import qualified SemAnalyzer
@@ -18,4 +19,5 @@ tests = TestList
    [ TestLabel "Parser"       Parser.tests
    , TestLabel "SemAnalyzer"  SemAnalyzer.tests
    , TestLabel "EraseZero"    EraseZero.tests
+   , TestLabel "Codegen"      Codegen.tests
    ]

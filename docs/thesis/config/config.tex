@@ -52,6 +52,12 @@
     {\normalfont\large\bfseries}
     {\thesubsection}{1em}{}
 
+\titleformat{\subsubsection}
+    {\normalfont\normalsize\bfseries}
+    {\thesubsubsection}{1em}{}
+% Без цього extreport не нумерує підпідрозділи
+\setcounter{secnumdepth}{3}
+
 % #### Списки: без зайвих проміжків, ромб як маркер першого рівня ####
 \setlist{itemsep=0pt, topsep=0pt}
 \setlist[itemize,1]{label=$\diamond$}

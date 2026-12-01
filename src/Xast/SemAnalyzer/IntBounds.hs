@@ -30,19 +30,11 @@ intBounds USize target@Target64 = intBounds ULong target
 
 checkIntegerBounds :: Expr Resolved -> SemAnalyzer ()
 checkIntegerBounds = \case
-   ExpLit info (LitInt literal) -> checkIntegerLiteralBounds literal info.location
-
-   ExpApp info
-      (ExpVar _ _ (Ident "opNeg"))
-      (ExpLit _ (LitInt (IntLiteral kind value))) ->
-         checkIntegerLiteralBounds
-            (IntLiteral kind (negate value))
-            info.location
+   ExpLit info literal -> checkLiteralBounds literal info.location
    ExpApp _ operator operand ->
       checkIntegerBounds operator >>
       checkIntegerBounds operand
 
-   ExpLit {} -> pure ()
    ExpVar {} -> pure ()
    ExpCon {} -> pure ()
    ExpTuple _ expressions -> forM_ expressions checkIntegerBounds
@@ -63,6 +55,12 @@ checkIntegerBounds = \case
       checkIntegerBounds recordUpdate.base >>
       forM_ recordUpdate.assigns (\(RecAssign _ expr) -> checkIntegerBounds expr)
    ExpVarGetter _ expr _ -> checkIntegerBounds expr
+
+-- | Only integer literals have bounds.
+checkLiteralBounds :: Literal -> Location -> SemAnalyzer ()
+checkLiteralBounds literal location = case literal of
+   LitInt integer -> checkIntegerLiteralBounds integer location
+   _              -> pure ()
 
 checkIntegerLiteralBounds :: IntLiteral -> Location -> SemAnalyzer ()
 checkIntegerLiteralBounds literal loc = do

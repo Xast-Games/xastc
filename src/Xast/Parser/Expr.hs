@@ -13,7 +13,7 @@ import Text.Megaparsec.Char (string)
 import Xast.AST
 import Xast.Parser.Common (Parser, lexeme, symbol, located, withLoc)
 import Xast.Parser.Ident (varIdent, typeIdent)
-import Xast.Parser.Literal (literal, decimalLiteral)
+import Xast.Parser.Literal (decimalLiteral, literal, negateLiteral, negativeLiteral)
 import Xast.Parser.Type (mark')
 
 pattern' :: Parser (Pattern Parsed)
@@ -29,7 +29,7 @@ atomPattern' = choice
    , withLoc ((\x loc -> PatVar (ParsedInfo loc) x) <$> varIdent)
    , withLoc ((\ty loc -> PatCon (ParsedInfo loc) ty []) <$> typeIdent)
    , withLoc ((\ps loc -> PatList (ParsedInfo loc) ps) <$> between (symbol "[") (symbol "]") (pattern' `sepBy` symbol ","))
-   , withLoc ((\lit loc -> PatLit (ParsedInfo loc) lit) <$> literal)
+   , withLoc ((\lit loc -> PatLit (ParsedInfo loc) lit) <$> (negativeLiteral <|> literal))
    ]
 
 tupleOrParensPat :: Parser (Pattern Parsed)
@@ -219,7 +219,7 @@ binOp opLoc op a b =
 table :: [[Operator Parser (Expr Parsed)]]
 table =
    [  [ Prefix (unaryDirect OpNot)
-      , Prefix (unaryDirect OpNeg)
+      , Prefix negation
       ]
 
    ,  [ InfixR (binary OpPow) ]
@@ -292,6 +292,22 @@ binaryGuarded op forbidden = do
    _ <- lexeme (try (string (opToken op) <* notFollowedBy (satisfy (`elem` forbidden))))
    let opLoc = Location pos off (opLen op)
    pure (binOp opLoc op)
+
+-- | A @-@ before a number is part of the literal, before anything else it applies @opNeg@.
+negation :: Parser (Expr Parsed -> Expr Parsed)
+negation = foldNegation <$> unaryDirect OpNeg
+
+foldNegation
+   :: (Expr Parsed -> Expr Parsed)  -- ^ applies @opNeg@
+   -> Expr Parsed                   -- ^ the operand
+   -> Expr Parsed
+foldNegation applyNegation operand =
+   let application = applyNegation operand
+   in case operand of
+      ExpLit _ number | Just opposite <- negateLiteral number ->
+         -- the application's info spans the `-` too
+         ExpLit (exprAnnotation application) opposite
+      _ -> application
 
 unaryDirect :: BuiltinOp -> Parser (Expr Parsed -> Expr Parsed)
 unaryDirect op = do
