@@ -3,3 +3,6 @@
 
 % Частина сигнатури з фігурною дужкою та номером під нею: \sigpart{код}{номер}
 \newcommand{\sigpart}[2]{\underbrace{\text{\ttfamily #1}\rule[-0.9ex]{0pt}{2.6ex}}_{\text{(#2)}}}
+
+% CMU Serif не має знака «№», тому він береться з іншого шрифту
+\newcommand{\numero}{{\fontspec{TeX Gyre Termes}№}}
