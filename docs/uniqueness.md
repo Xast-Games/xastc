@@ -13,7 +13,7 @@ A rule without a mark is part of the design that the compiler does not check yet
 ## 1. Goals
 
 - Values are immutable by default: a program reads like ordinary functional code.
-- Performance close to Rust's: values are moved, not copied; mutation happens in place; no garbage collector, no run-time counters, no lifetimes, no borrow checker.
+- Performance close to Rust's: values are moved, not copied; mutation happens in place; no garbage collector, no run-time counters in ordinary values, no lifetimes, no borrow checker.
 - A copy happens only where a name is used again, exactly where Rust would need `.clone()`, and every such copy is reported.
 - Things that must not be copied (a console, a graphics context, an ECS command buffer) are protected by the same rules, with errors instead of copies.
 - Side effects are explicit in signatures.
@@ -23,6 +23,7 @@ A rule without a mark is part of the design that the compiler does not check yet
 - A value has one owner. A bare parameter reads it; a `*` parameter takes it.
 - When a name is handed on and is still used afterwards, the compiler clones the value if its type is `@Copyable`, and reports an error otherwise. If the name is not used again, the value is moved.
 - `-> *T` in a result means that the very object given in a `*T` parameter is handed back, in place.
+- A lambda that is only called reads what it captures. A lambda that is kept (returned, stored, or given to a `*` parameter) owns its captures (2.7).
 - A copy is never made silently for a non-copyable type, and every inserted copy is listed by `--report-costs`.
 
 ## 2. The model
@@ -44,7 +45,7 @@ A *second live name* for a value appears when the program:
 1. binds it again, `let b = a`, and `a` is still used afterwards;
 2. returns a bare parameter, or a result that holds it;
 3. stores it in a record, list or other value, and the old name is still used afterwards;
-4. captures it in a lambda, and the old name is still used afterwards;
+4. captures it in a lambda that is kept (2.7), and the old name is still used afterwards;
 5. passes it to a `*` parameter, and the old name is still used afterwards;
 6. binds or hands on a field, `let g = s.items`, and `s.items` is still used afterwards, directly or through `s`.
 
@@ -74,7 +75,7 @@ Here `s` is owned (`*`). `s.items` moves out into `set` and is refilled by the u
 
 | Parameter | Meaning |
 |---|---|
-| bare `T` | a **read**. The caller keeps its value. The body may not return, store or capture it without a clone, which for a non-copyable type is an error |
+| bare `T` | a **read**. The caller keeps its value. The body may not return it, store it or capture it in a kept lambda (2.7) without a clone, which for a non-copyable type is an error. A function parameter is stricter: see 2.7 |
 | `*T` | a **take**. The function owns the argument, including everything reachable from it: it may mutate it, return it or store it. The argument must be at its last use; otherwise see the table above |
 
 | Result | Meaning |
@@ -95,7 +96,7 @@ A tuple in a result position is a list of results, not data.
   4. a **call that hands it back**: a call whose result slot is paired (by the rule above) with a `*` parameter, and the argument at that position is the parameter itself: `fn g x = f x` with `f : *A -> *A`. The identity passes through the call, because `f` hands back the object it was given.
 
   Anything else in the slot is an error: a fresh value, another parameter, an alias (`let y = x in y` after `x` was used again) or a clone. Such a function takes the value with `*T` and returns `-> T`: it consumes the argument and returns a new value, and the compiler may reuse the storage as an optimization, but the caller cannot rely on it.
-- **Lambdas.** A lambda has no declaration, so its result marks are inferred from the body by the same four forms: a slot is `*T` only if the body hands back one of the lambda's own `*` parameters, written as a plain name, which occurs once in the result. Otherwise it is `T`, which is always a valid description.
+- **Lambdas.** A lambda has no declaration, so its result marks are inferred from the body by the same four forms: a slot is `*T` only if the body hands back one of the lambda's own `*` parameters, written as a plain name, which occurs once in the result. Otherwise it is `T`, which is always a valid description. The marks of its parameters are written (`.\ *acc x -> ...`) or, when the lambda is given where a function type is expected, taken from that type (`type-inference.md`, 4.8): a mark that is written must agree with the expected type, and one that is left out is taken from it. Without an expected type, a parameter is a read unless `*` is written. [decided]
 - **Branches.** Every branch of an `if` or a `match` must hand back the paired parameter, each in one of the forms above. If one branch hands it back and another returns a fresh value, it is an error.
 - **Refill is limited to types of fixed size** for now: tuples, records and types with one constructor. For types with several constructors, and for recursive types whose variants live on the heap with different sizes, `-> *T` is rejected and the function is written `-> T`.
 - **Checking an extern.** The signature is trusted (P7), as before.
@@ -124,8 +125,8 @@ Side effects are part of this: anything that changes the world takes its handle 
 - **`@Pod`**: bit-copyable. On a type defined in Xast it is **checked**: a single-constructor product of numbers and other `@Pod` types, or an enum of unit constructors. No ADTs, no generics, no zero-sized fields (they are removed from the layout). On an `extern` type it is a **promise** of the author: `@Pod extern type Int;`. `@Pod` implies `@Copyable`. **`@Pod` and `@Drop` exclude each other**: a type that frees something owns it, so a bit copy is never a valid copy of it. `RawPtr` is `@Pod`: its copy is a copy of the address, and it owns nothing.
 - **Extern types are not copyable by default.** A copy of an opaque type is made by an ordinary extern function the programmer calls: `extern fn cloneVector (FFIVector) -> FFIVector`, and a second name for one is an error. The author can opt in with `@Copyable(fn)`, promising that `fn` really copies, as `@Pod` is a promise on an extern type: `@Drop(freeVector) @Copyable(cloneVector) extern type FFIVector;`. Plain values such as `Int` are `@Pod`, not `@Copyable(fn)`: a bit copy needs no function, and it lets a `Vec Int` be copied in one go.
 - A type with a non-copyable field is non-copyable.
-- A type with **`@Drop(fn)`** is dropped at its last use: the compiler calls `fn` there (`memory.md`, 4).
-- A non-copyable type without `@Drop` must be consumed **exactly once**: by a consuming function, by being returned, or by being handed on. Dropping it silently is an error.
+- A type with **`@Drop(fn)`** is dropped at its last use: the compiler calls `fn` there (`memory.md`, 4). It is allowed only on a type whose fields are all `@Pod` (`RawPtr`, numbers), as for `Vec`: the compiler has no fields of its own to free after `fn`, and `fn` frees everything the type owns. [decided]
+- A non-copyable type without `@Drop` may simply be forgotten, as a Rust type without `Drop` is. At its last use the compiler frees its fields, and an `extern` type without `@Drop` is abandoned as it is. A type that owns something to release (a file, memory) declares `@Drop`: `@Drop(closeFile) extern type File` closes the file at its last use. A close that can fail is also available as a consuming function (`close : *File -> Result`), and calling it is the way to see the error: the drop function cannot report one. There is no rule that a value must be consumed. [decided]
 
 ### 2.6 Implicit and explicit mode
 
@@ -154,8 +155,53 @@ Rules:
 - **The modes change what is required, never what a program means.** Both compile a valid program to the same code; only the number of required annotations differs. This must stay true, or the modes become dialects.
 - **Per package.** Each package, Std included, is checked under the mode of its own `xast.toml`. A strict package may use a lenient one: the clone happens in the lenient package's code, written implicitly there, and no discrepancy arises.
 - **`copy` on a non-copyable value is an error** in both modes.
+- **No exception for `@Pod`.** In the explicit mode a copy of a `@Pod` value is written `copy` too (`adder (copy n)` for an `Int`), as the rule has no exceptions. [decided]
 - **Warnings are not mandatory.** Whether a redundant `copy` or `boxed` is an error, a warning or silent is a lint setting, to be added later, also in `xast.toml`. [later]
 - **Migration.** A tool that inserts or removes the annotations to match a package's mode, for example `xastc fix`, would make switching one command. [idea; much else comes first]
+
+### 2.7 Lambdas and function values
+
+A lambda may use names of the function around it: its **captures**. Partial application is a lambda too (P19): `add k` is `.\y -> add k y`, and `k` is a capture, not a new binding. What a capture costs depends on what happens to the lambda.
+
+| The lambda is... | Its environment | A capture is... |
+|---|---|---|
+| only called, or given to a read parameter | on the stack of the function that creates it, no counter | a **read**: no move, no clone, any type, no second name |
+| **kept**: returned, stored in a value, or given to a `*` parameter | its own, allocated through `Std.Alloc` | a **second name** (2.2): move, clone or error by the table |
+
+[decided] Which row applies is found from the uses of the lambda inside the function that creates it. A lambda that is both given to a read parameter and returned is kept. A read of a small `@Pod` value may be stored in a borrowing environment as the value itself. That is not a clone and is not reported.
+
+**Inside the body**, a captured name is a bare parameter. The body may read and call it. Returning it, storing it, or giving it to a `*` parameter needs a clone, which for a non-copyable type is an error. A lambda can be called many times, so it can never give away what it captured. [decided]
+
+**While a borrowing lambda is alive**, its captures count as used. Giving one of them to a `*` parameter in the meantime is a second name (clone or error), as for any other use of the name.
+
+**Function parameters.** A bare `f : fn(..) -> ..` can be called or given to a read parameter. To return it, store it or give it to a `*` parameter, declare it `*f`. Even a clone of a bare function is an error, because it may be a borrowing lambda whose environment is on a stack that will be gone. [decided]
+
+```haskell
+@Drop(freeTable) extern type Table;                -- owns memory, not copyable
+extern fn lookup (Int, Table) -> Bool;
+
+fn knownOnly (List Int, Table) -> List Int;
+fn knownOnly xs table = filter (.\x -> lookup x table) xs;   -- reads `table`: no clone
+
+fn keep (*fn(Int) -> Bool) -> Handler;             -- keeps f
+fn keep f = Handler f;
+
+fn makeHandler (*Table) -> Handler;
+fn makeHandler table = keep (.\x -> lookup x table);         -- `table` moves into the environment
+```
+
+The signature of `keep` tells the caller that the lambda is kept, so no summary of its body is needed. For an extern function the signature is trusted (P7). `*f` spreads: a function that gives its own parameter to `keep` must declare it `*` too.
+
+**What an environment may own.** Any value that is captured by a kept lambda (a move or a clone, see above). When the last copy of the function dies, the environment frees each capture as it would free a name: a `@Drop` function runs, and a type without one is simply forgotten (2.5). [decided]
+
+**Function values are copyable, and a copy is a counter.** [decided] The body only reads its captures, so the environment of a kept lambda never changes, and sharing it is not different from copying it. The counter is atomic, because parallel systems may copy and free one function; calling a function does not touch it. [decided] The environment holds a counter and a drop function, and the last copy frees it, in constant stack along a chain of environments (`memory.md`, 8). Copying a function adds one to the counter and copies no captured value, so it works even when a capture is not copyable. A lambda without captures has no environment and no counter. In the explicit mode (2.6) a copy of a function must always be written `copy f`, as `Rc::clone` is in Rust: the increment is a clone, and the type `fn(A) -> B` does not show whether an environment exists, so there is no exception for functions without one. In the implicit mode the clone is inserted and reported. [decided] The counter is the only counter outside the opt-in `Shared` (`memory.md`, 6). It cannot form a cycle: an environment is built from values that already exist and is never changed.
+
+**Tail calls.** [decided] A borrowing environment lives in the frame that a tail call discards, so a lambda given in a tail call must go to a `*` parameter, and is then owning. Otherwise it is an error. This is the general rule for tail calls in P8. This is the way to write continuation passing in a loop: `go (n - 1) (.\x -> k (x * n))` with `go : (Int, *fn(Int) -> Int) -> Int`.
+
+**What stays out**, as in the rest of the model:
+- A captured name cannot be changed. State (a counter, a console, a command buffer) goes through an accumulator, as in `foldl`.
+- A body cannot consume a captured value, since it may run again.
+- A kept lambda cannot read a bare parameter of the function that returns it: take it with `*`, or clone it.
 
 ## 3. Worked examples
 
@@ -221,5 +267,5 @@ let again = readInt console                   -- error: `console` was already co
 
 ## 5. Related documents
 
-- *Memory management* is in [memory.md](memory.md): no garbage collector, one owner per value, freeing at the last use of the owner, `@Drop` for opaque types that own memory, no escaping lambdas that capture values, indirection through `Std.Alloc`.
-- The `Std.Alloc` intrinsics (`alloc`, `realloc`, `free`, `ptrRead`, `ptrWrite`, `ptrOffset`, `ptrCopy`, `ptrMove`) and `sizeOf` are where in-place mutation of raw storage is implemented. They are unsafe and outside this model.
+- *Memory management* is in [memory.md](memory.md): no garbage collector, one owner per value, freeing at the last use of the owner, `@Drop` for opaque types that own memory, lambdas that are kept own their captures, indirection through `Std.Alloc`.
+- The `Std.Alloc` intrinsics (`nullPtr`, `isNullPtr`, `alloc`, `realloc`, `free`, `ptrRead`, `ptrWrite`, `ptrOffset`, `ptrCopy`, `ptrMove`) and `sizeOf` are where in-place mutation of raw storage is implemented. They are unsafe and outside this model.

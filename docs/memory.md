@@ -12,9 +12,10 @@ Each item is marked:
 ## 1. What is decided
 
 - **No garbage collector.** [decided]
-- **Static ownership.** Every heap value has exactly one owner at any point, and the compiler knows it from liveness. There are no run-time counters in values. [decided]
+- **Static ownership.** Every heap value has exactly one owner at any point, and the compiler knows it from liveness. There are no run-time counters in ordinary values. [decided] The only counters are in the environment of a lambda that is kept (below) and, if it is added, in the opt-in `Shared` (section 6). [decided]
 - **Freeing at the last use** of the owner; `@Drop(fn)` for opaque types that own memory (section 4). [decided]
-- **Lambdas that capture values must not escape** (be returned or stored). [decided]
+- **Two kinds of lambda.** A lambda that is only called, or given to a read parameter, borrows: its environment is on the stack and captures are reads. A lambda that is kept (returned, stored, or given to a `*` parameter) owns its environment, which is allocated through `Std.Alloc`; a capture is then a move or a clone (`uniqueness.md`, 2.7). A function parameter is kept only if it is declared `*`. [decided]
+- **The environment of a kept lambda is counted.** It never changes, since a body only reads its captures, so copying the function adds one to a counter, and the last copy frees the environment. [decided]
 - **Memory for indirection comes from `Std.Alloc`.** Whatever creates a pointer (a recursive type, mutually recursive types) allocates and frees through `Std.Alloc` (section 4), never through an allocator private to the backend. [decided]
 - **The compiler inserts the pointer for recursive types**; nothing is added to the source (section 8). [decided]
 - **Std collections are built in Xast on `Std.Alloc`**, with the unsafe code only in the bottom layer; `String` is a `Vec Byte` (section 9). [decided]
@@ -58,10 +59,10 @@ fn dropVec (*Vec a) -> ();
 ```
 
 - **ECS components** are owned by the ECS storage, not by a name, so they are not dropped at a last use. They are dropped where the program removes them: `removeComponent` and `removeEntity`, which take the `*CommandBuffer`. The ECS is part of the memory model. [decided] Entities can also disappear without such a call (a cascading delete, the end of the world); Flecs calls a per-component destructor hook in every such case, so `@Drop` will likely be registered as that hook. [proposed]
-- A **non-copyable type without `@Drop`** (a resource such as `File`) is not freed implicitly. It must be consumed (`uniqueness.md` 2.5), and the consuming function (`close`) is its destructor.
+- A **non-copyable type without `@Drop`** is forgotten at its last use: the compiler frees its fields, and an `extern` type is abandoned as it is. A type that owns a resource (a file) declares `@Drop` for it (`uniqueness.md` 2.5). [decided]
 - The free itself is an `Std.Alloc` call.
 
-**`Std.Alloc`.** `RawPtr` is an untyped pointer, and offsets are in bytes. It is `@Pod`: copying it copies the address, which is harmless because a pointer alone owns nothing. Ownership belongs to the type that holds it and declares `@Drop`. The compiler provides the intrinsics of `Std.Alloc` (`alloc`, `realloc`, `free`, `ptrRead`, `ptrWrite`, `ptrOffset`, `ptrCopy`, `ptrMove`) plus `sizeOf`. `sizeOf` takes a value only as a witness for its type: `sizeOf x` is the size of the type of `x`. All of them are unsafe and outside this model.
+**`Std.Alloc`.** `RawPtr` is an untyped pointer, and offsets are in bytes. It is `@Pod`: copying it copies the address, which is harmless because a pointer alone owns nothing. Ownership belongs to the type that holds it and declares `@Drop`. The compiler provides the intrinsics of `Std.Alloc` (`nullPtr`, `isNullPtr`, `alloc`, `realloc`, `free`, `ptrRead`, `ptrWrite`, `ptrOffset`, `ptrCopy`, `ptrMove`) plus `sizeOf`. `sizeOf` takes a value only as a witness for its type: `sizeOf x` is the size of the type of `x`. All of them are unsafe and outside this model.
 
 ## 5. Reuse [proposed, later]
 
@@ -84,7 +85,7 @@ With one owner per value, giving the same large immutable structure to many hold
 - it is immutable inside; making a mutable copy is explicit and copies unless the count is 1;
 - persistent data structures (which share nodes) would be built on it.
 
-The questions are whether it needs an atomic counter for use across threads, and how it fits the ownership rules (a `Shared a` is cloned by incrementing). Decide together with persistent data structures. Nothing else in this document depends on it.
+The environment of a kept lambda is the same mechanism, built into function values (`uniqueness.md`, 2.7). The questions are whether it needs an atomic counter for use across threads, and how it fits the ownership rules (a `Shared a` is cloned by incrementing). Decide together with persistent data structures. Nothing else in this document depends on it.
 
 ## 7. Where the cost shows up
 
@@ -103,6 +104,8 @@ The questions are whether it needs an atomic counter for use across threads, and
 **Which fields.** A field is indirect exactly when its type is in the same strongly connected component of the type graph as the type that declares it. The rule is local and does not depend on the order of fields or declarations. It is applied to concrete types, after monomorphization, so a cycle that goes through a type parameter is found too (`type Tree a = Node a (List (Tree a))`). For mutual recursion it may box more than the minimum, both `A.b` and `B.a`, which is the price of a rule that cannot change when code is reordered.
 
 **Ownership.** A boxed child is owned by its parent: copying the parent copies the nodes (`@Copyable` needs the boxed type to be copyable), and freeing the parent frees them, with the compiler generating that code.
+
+**Freeing deep values.** [decided] The generated code frees every field except the last recursive one, then the node itself, and then frees that last field with a tail call. So a list, or a chain of environments of kept lambdas (each holds the previous one; the last captured function is the last field), is freed in constant stack. A tree whose other children are deep, for example one that only grows to the left, still recurses once per level there. For such a type there are two ways. Keep the nodes in a `Vec` and refer to them by index, `type Tree = Tree { nodes : Vec Node, root : Option USize }`: there is no recursive type and no unsafe code, and `Vec` frees its buffer in a loop. Or write the type over `RawPtr` with its own `@Drop(fn)`, as `Vec` is (section 4), and free the nodes by rotation, without a stack: while a node has a left child, rotate that child up, otherwise free the node and go right, all in tail calls. `@Drop(fn)` is allowed only on a type whose fields are all `@Pod`, so the compiler has no fields of its own to free after `fn`. [decided]
 
 **Visibility and modes.** By default the allocation is implicit, so it is reported, as clones are: the allocations section of `--report-costs` lists which fields are boxed and therefore which constructors allocate (`uniqueness-questions.md`, P14). A package can instead require the annotation: with `explicit_boxing = true` in the `[dataflow]` table of its `xast.toml`, every field the rule boxes must be marked `boxed`, and a missing mark is an error; in the default mode `boxed` is allowed but redundant. Both modes produce the same layout. See `uniqueness.md`, 2.6.
 
@@ -190,11 +193,12 @@ fn appendString left right = left { bytes = append left.bytes right.bytes };
 ## 11. Plan
 
 1. The ownership analysis in `uniqueness-implementation.md` (its step 3).
-2. Define the `Std.Alloc` intrinsics in the compiler (`alloc`, `realloc`, `free`, `ptrRead`, `ptrWrite`, `ptrOffset`, `ptrCopy`, `ptrMove`) and `sizeOf`.
-3. Parse `@Drop(fn)` on types.
+2. Define the `Std.Alloc` intrinsics in the compiler (`nullPtr`, `isNullPtr`, `alloc`, `realloc`, `free`, `ptrRead`, `ptrWrite`, `ptrOffset`, `ptrCopy`, `ptrMove`) and `sizeOf`.
+3. Check `@Drop(fn)` on types: allowed only when all fields are `@Pod` (parsing is done).
 4. Insert frees after the analysis: generated code for types defined in Xast, the `@Drop` function for opaque types.
 5. Box recursive fields by the rule in section 8, in the layout of type definitions, and report types with no finite value as errors.
 6. The allocations section of `--report-costs`.
 7. Reuse of dead cells.
 8. The opt-in shared type, with persistent data structures.
 9. `Vec`, `String` over `Vec Byte`, then `RRB` and `ChunkedVec` (section 9), after `@Drop`, `@Copyable(fn)` and the `Std.Alloc` intrinsics.
+10. Lambdas (`uniqueness-implementation.md`, step 13): the environment of a kept lambda is allocated through `Std.Alloc`, with a counter and a drop function that frees a chain of environments in constant stack (section 8).

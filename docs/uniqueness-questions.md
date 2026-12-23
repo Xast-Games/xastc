@@ -18,7 +18,7 @@ Each question is a situation the model in [uniqueness.md](uniqueness.md) has to 
 
 **Problem.** `get 0 v` only looks inside `v`. Copying would be absurd, and returning the vector in a tuple is awkward.
 
-**Solution.** A bare parameter is a read, and a read creates no second name. For an extern function the signature is trusted under the contract in P7. For a function with a body, the check is the same clone-or-error rule: if the body would have to return, store or capture the parameter, it must clone it, and for a non-copyable type that is an error inside that function. A read-only parameter needs no escape rules of its own.
+**Solution.** A bare parameter is a read, and a read creates no second name. For an extern function the signature is trusted under the contract in P7. For a function with a body, the check is the same clone-or-error rule: if the body would have to return it, store it or capture it in a kept lambda (P12), it must clone it, and for a non-copyable type that is an error inside that function. A read-only parameter needs no escape rules of its own.
 
 ## P4. A function that returns its own argument
 
@@ -100,6 +100,8 @@ fn paint(n, g):
 
 A self tail call is compiled as a loop, and tail calls are guaranteed [decided]. This needs a loop construct in the intermediate representation, planned for the tail-call optimization.
 
+**Tail calls and freeing.** [decided] A call that returns to its caller lets the caller free what it owns afterwards. A tail call does not return, so nothing can be freed after it. In a tail call, a value the caller owns (a temporary such as `loop (n - 1) (newBuffer n)`, or a local) must either go to a `*` parameter, so the callee owns and frees it, or be freed before the call. Giving it to a read parameter is an error, with a hint to declare the parameter `*`. A `@Pod` value has nothing to free and is not affected, nor is a read of the caller's own bare parameter, which its caller owns. A lambda with a borrowed environment is the same case (`uniqueness.md`, 2.7).
+
 ## P9. Helpers and callbacks in loops
 
 **Problem.** A helper or a lambda that takes a bare parameter and passes it on clones on every call:
@@ -148,7 +150,13 @@ If `v` is used after the `if`, both arms need a clone (copyable) or it is an err
 
 ## P12. Lambdas
 
-**Solution.** Capturing a name in a lambda is a use at the point where the lambda is created: a move or a clone like any other second name. A lambda that captures values must not be returned or stored.
+**Problem.** `filter (.\x -> contains x known) xs` only reads `known`, and a clone would be absurd (or an error, if `known` is not copyable). But a lambda that is returned or stored outlives the function, so it cannot refer to that function's values.
+
+**Solution.** Two kinds of lambda, told apart by what happens to them (2.7):
+- A lambda that is only called, or given to a read parameter, **borrows**: its environment is on the stack and a capture is a read, with no clone and no second name.
+- A lambda that is **kept** (returned, stored, or given to a `*` parameter) **owns** its environment: a capture is a second name, so a move, a clone or an error by the table in 2.2.
+
+A function parameter declared without `*` can be called or passed on to a read parameter and nothing else, so a signature shows whether a callback is kept: `keep (*fn(a) -> b)` keeps it, `map (fn(a) -> b, ..)` does not. No summary of the body is needed. Inside any lambda, a captured name behaves like a bare parameter, because the lambda may run again.
 
 ## P13. Generic functions
 

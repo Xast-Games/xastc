@@ -20,7 +20,7 @@ xastc dump STAGE [DIR]       print one stage: parsed, desugared, kira or c  (-m 
   - [ ] Query modifiers on components: `?T`, `!T`, `$T`
   - [x] Expressions and patterns
   - [x] `*` marks on parameters and results in signatures
-  - [ ] `*` on lambda parameters
+  - [x] `*` on lambda parameters
   - [ ] `copy` and `boxed` keywords
 
 - [ ] Semantic analysis
@@ -28,6 +28,7 @@ xastc dump STAGE [DIR]       print one stage: parsed, desugared, kira or c  (-m 
   - [x] Import resolution
   - [x] Type usages and name resolution
   - [x] Type inference
+    - [ ] Arity of unknown functions and expected types for lambda arguments, including the marks of their parameters (`docs/type-inference.md`, 4.8)
   - [x] Match exhaustiveness and integer bounds
   - [x] Desugaring of clauses into one `match`
   - [x] Checks of `@Copyable`, `@Pod` and `@Drop`
@@ -70,6 +71,7 @@ xastc dump STAGE [DIR]       print one stage: parsed, desugared, kira or c  (-m 
     - [ ] Lists
     - [ ] Records: construction, update and field access
     - [ ] Lambdas and partial application
+    - [ ] `&&` and `||` with short-circuit (`docs/semantics.md`)
   - [ ] Lowering of definitions
     - [x] Functions whose body is a `match`
     - [x] Systems with one entity and one written component
@@ -88,6 +90,8 @@ xastc dump STAGE [DIR]       print one stage: parsed, desugared, kira or c  (-m 
     - [x] Systems, components and tags (Flecs)
     - [x] Check of the generated C with a C compiler
     - [ ] `Char`, `String`, list and tuple literals
+    - [ ] `error`: print the message and the location, then abort (`docs/semantics.md`)
+    - [ ] Integer overflow: abort in debug, wrap in release; `wrapping*`, `saturating*`, `checked*` in `Std.Num`; division by zero always aborts (`docs/semantics.md`, 3)
     - [ ] Registering Flecs systems and running a world
     - [ ] Flecs terms for `?T`, `!T` and `$T`
     - [ ] Boxing of recursive types

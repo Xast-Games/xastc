@@ -24,6 +24,7 @@ The result is a table keyed by the source position of each second name ("move", 
 10. **The modes** (2.6): the `[dataflow]` table in `xast.toml`, the keywords `copy` and `boxed`, and their errors and warnings.
 11. **Operators** (P18): `opConcat` with `*` operands; `concatenative` extended with the Std collections, through a Std-only marker instead of type names in the compiler.
 12. **Variants** (P19): the `@SharedVariant` signature check and its hint; partial application desugared into lambdas, and lambdas lowered as closures on the stack.
-13. **Later:** the lazy-clone dry run and, if it pays off, the optimization (P17); concatenation chains with one allocation (P18).
+13. **Lambdas** (2.7), in two steps. First the borrowing lambda: the analysis of `ExpLambda` (captures are reads, alive while the lambda is), the rule that a bare function parameter is only called or passed on, an error for a lambda that would have to be kept, and lowering with the environment on the stack. Then the owning lambda: the move or clone of captures, an environment allocated through `Std.Alloc` with a counter and a drop function, the `*` function parameter, and the tail-call rule. Two checks go with it: `@Drop(fn)` is allowed only on a type whose fields are all `@Pod` (2.5), and in a tail call an owned value must go to a `*` parameter or be freed before the call, otherwise an error that suggests `*` (P8).
+14. **Later:** the lazy-clone dry run and, if it pays off, the optimization (P17); concatenation chains with one allocation (P18).
 
 Existing gaps that examples will hit: records, `if`, string literals and lambdas are not yet lowered.

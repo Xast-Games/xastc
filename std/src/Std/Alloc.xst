@@ -1,10 +1,17 @@
 module Std.Alloc exports *
 
+use Std.Bool { Bool }
 use Std.Num { USize }
 
 --| Raw ptr type
 @Pod 
 extern type RawPtr;
+
+-- @Intrinsic
+extern fn nullPtr () -> RawPtr;
+
+-- @Intrinsic
+extern fn isNullPtr (RawPtr) -> Bool;
 
 -- @Intrinsic
 extern fn alloc (USize) -> RawPtr;

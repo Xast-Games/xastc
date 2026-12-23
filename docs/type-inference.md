@@ -89,7 +89,7 @@ A failed unification is **reported, not thrown**: checking continues so that mor
 | list `[a, b…]` | the elements are unified with the first element |
 | records | field types come from the constructor's signature and are unified with the field values |
 
-Because `TyFn` has a list of parameters and `applyTypes` consumes one argument at a time, partial application is typed without currying function types.
+Because `TyFn` has a list of parameters and `applyTypes` consumes one argument at a time, partial application of a function with a known type is typed without currying function types. When the type of the head is still a variable, `applyTypes` builds nested one-parameter types today; section 4.8 replaces this.
 
 ### 4.3 Let-polymorphism
 
@@ -127,6 +127,124 @@ The operators in `Std.Ops` are declared over kinds: `opAdd (number, number) -> n
 
 When the type-checking phase is complete, `zonkProgram` applies the final substitution to every node of the typed tree. A node whose type was recorded as `t3` before `t3 ↦ Int` was learned now carries `Int`. The tree is then desugared and lowered.
 
+### 4.8 Arity of function values [decided, not implemented yet]
+
+**The arity of a function is part of its type.** `fn(Int, Int) -> Int` and `fn(Int) -> fn(Int) -> Int` are different types, and nothing converts one into the other. Three things depend on it:
+
+- the marks of the parameters: `fn(*A) -> fn(B) -> C` moves `A` once into a returned closure, while `fn(*A, B) -> C` consumes `A` on every call (`uniqueness.md`, 2.7);
+- the kind of closure: the result of a function is returned, so its environment is owned, while a partial application of a flat function may only be borrowed;
+- sharing of work: in `fn(A) -> fn(B) -> C` whatever the body computes before the inner lambda is computed once per outer call.
+
+**The problem today.** `applyTypes` binds an unresolved head to `fn(type of the argument) -> fresh`, one argument per application. `g 1 2` gives `g` the nested type `fn(Int) -> fn(Int) -> r`, which does not unify with `fn(Int, Int) -> Int`.
+
+Ordinary lambdas are not affected: `Option.map (.\n -> n + 1) count` is accepted. The problem appears only when a **parameter of a lambda is itself a function** that is applied to several arguments, as in a callback that receives a logger or an emitter. The examples below use these declarations:
+
+```haskell
+extern fn log        (String, String) -> ();                      -- level, message
+extern fn withLogger (fn(fn(String, String) -> ()) -> ()) -> ();  -- calls the callback with a logger
+```
+
+E1, a callback that receives a logger:
+
+```haskell
+fn run () -> ();
+fn run =
+    withLogger
+        (.\write -> write "warn" "disk full");
+-- error: expected `fn(String, String) -> ()`, but got `fn(String) -> fn(String) -> t0`
+```
+
+E2, a partial application inside the callback:
+
+```haskell
+fn run () -> ();
+fn run =
+    withLogger
+        (.\write ->
+            let warn = write "warn"
+            in warn "disk full");
+```
+
+E3, a local helper:
+
+```haskell
+fn run () -> Int;
+fn run =
+    let combine = .\op a b -> op a b
+    in combine add 1 2;
+```
+
+E4, a lambda that applies its parameter to one argument, given a function of two:
+
+```haskell
+fn run () -> ();
+fn run =
+    let warnLogger = .\write -> write "warn"
+    in warnLogger log;
+```
+
+E5, a function with a curried type given to a lambda that applies its parameter to two arguments:
+
+```haskell
+fn makeLogger (String) -> fn(String) -> ();
+fn makeLogger level = log level;
+
+fn run () -> ();
+fn run =
+    let relay = .\f -> f "warn" "disk full"
+    in relay makeLogger;
+```
+
+**Rule 1: the arity of an unknown function is the length of its application.** The checker infers an application as a whole, using the spine (`applicationSpine`): `g a₁ … aₙ` with the type of `g` still a variable binds `g` to `fn(t₁, …, tₙ) -> r`, with the types of the arguments and a fresh result. If the type of `g` is known, `fn(p₁, …, pₖ) -> r` with `n` arguments is
+- a partial application when `n < k`, of type `fn(pₙ₊₁, …, pₖ) -> r`;
+- a full call when `n = k`;
+- an application of the result to the rest when `n > k`, which must be a function.
+
+In E1, `write "warn" "disk full"` binds `write : fn(String, String) -> r`, which is what `withLogger` provides.
+
+A parameter `g` of a lambda may be applied in several places. Its arity is the **longest** application of `g` in the body, found before the body is inferred, so the result does not depend on the order of the code. A shorter application is a partial application:
+
+```haskell
+withLogger
+    (.\write ->
+        let warn = write "warn",
+        let _ = write "info" "started"
+        in warn "disk full")
+-- write : fn(String, String) -> (), because the longest application has two arguments
+```
+
+When the longest application is short, as in E2 (`write "warn"` has one argument), rule 1 alone infers the curried `fn(String) -> fn(String) -> r`. A parameter that is only passed on gets its type from unification.
+
+**Rule 2: the expected type of a lambda argument is passed in.** For `f x` the checker infers `f` first. If its type is `fn(p, …) -> …`, and `x` is a lambda, `x` is checked against `p`: its parameters start with the parameter types of `p`, so a parameter that is a function already has its arity, and a parameter that `p` takes with `*` is taken by the lambda too. The `*` may be left out then, but writing it is allowed; a mark that contradicts the expected type is an error. Without an expected type, a parameter is a read unless `*` is written. In E2, `withLogger` declares `write : fn(String, String) -> ()`, so `write "warn"` is a partial application. This is the top-down direction of section 4.4, extended to expressions. Rule 1 is used where the expected type says nothing, as in E3.
+
+| Example | Today | After rule 1 | After rules 1 and 2 |
+|---|---|---|---|
+| ordinary lambda, `Option.map (.\n -> n + 1) count` | accepted | accepted | accepted |
+| E1, the logger callback | error | accepted | accepted |
+| E2, a partial application inside the callback | error | error | accepted |
+| E3, a local helper | error | accepted | accepted |
+| E4, one argument for a function of two | error | error, with a hint | error, with a hint |
+| E5, a curried function for two arguments | accepted | error | error |
+
+E5 is what is lost: it was accepted only because `g 1 2` used to give a curried type. A flat function such as `log` is the usual argument there, so the loss is small.
+
+**What stays an error.** In E4 the checker cannot know whether `write "warn"` calls a function of one parameter or partially applies one of two. The message names both arities: "`write` is applied to 1 argument, and `log` takes 2". The fix is a function with a signature, whose type is always known:
+
+```haskell
+fn warnWith (fn(String, String) -> ()) -> fn(String) -> ();
+fn warnWith write = write "warn";
+```
+
+A function with a curried type is passed where a flat one is expected by wrapping it in a lambda: in E5, `relay (.\a b -> makeLogger a b)`.
+
+**Not chosen.**
+- *Types equal up to currying*, `fn(A, B) -> C` as `fn(A) -> fn(B) -> C`: unification would be easy, but it loses the marks, the kind of closure and the sharing listed above.
+- *All functions unary*, as in OCaml and Haskell, with the arity checked at run time: it contradicts the parameter list of `TyFn`, the marks by position and closures on the stack.
+- *An arity variable*, a function type with an unknown tail of parameters: types would no longer be principal, since two different types satisfy the same constraints.
+- *Annotations only*: lambda parameters have no annotations in the language.
+
+Rust does the same: the arity is in the type (`Fn(A, B)`), and the parameters of a closure come from the context. Where there is none, it asks for an annotation.
+
 ## 5. Example
 
 The following function is accepted (it is also a test in `test/SemAnalyzer.hs`):
@@ -159,7 +277,7 @@ Without generalization, `id True` would bind `t0 ↦ Bool`, and `id 12` would fa
 | The substitution is an explicit immutable map, applied on demand | W, in representation | `resolve` corresponds to applying `S` to `τ` |
 | Pure code instead of mutable references or union-find | W, in style | a `State` monad over `Map Int Type` |
 | The final substitution is applied to the whole tree at the end | common in J-style checkers | `zonkProgram` |
-| The expected type is passed down | M, bidirectional | `inferPattern`, function bodies against signatures |
+| The expected type is passed down | M, bidirectional | `inferPattern`, function bodies against signatures; lambda arguments are planned (4.8) |
 | Mandatory signatures with rigid generics | bidirectional | `TypeCheck.hs`, `TyGnr` |
 
 The algorithm is **J**. The resemblance to W is in how the substitution is stored, not in how it is computed: substitutions are never returned or composed. The resemblance to M comes from the parts that check against known types, patterns and top-level signatures.
@@ -176,6 +294,7 @@ The algorithm is **J**. The resemblance to W is in how the substitution is store
 
 - **Chains in the substitution.** Without union-find or path compression, `resolve` walks a chain `t0 ↦ t1 ↦ … ↦ Int` on every lookup. Path compression, rewriting `t0 ↦ Int` once it is resolved, is a small change if it becomes necessary.
 - **Generalization scans the environment.** `generalize` resolves the type of every local name to find the variables that must stay free. OCaml avoids this scan with *levels*. It is not needed for current program sizes.
+- **The arity of an unknown function.** A parameter used as a function with no declared type gets nested one-parameter types, so `let apply = .\g -> g 1 2 in apply add` is rejected. Section 4.8 describes the fix.
 - **Clauses are checked separately**, before desugaring merges them into one `match`. This works because the signature fixes the types; it would have to change if signatures became optional.
 
 ## 9. Reading order in the code
@@ -200,6 +319,9 @@ Each `number` must become one concrete type in the generated code. A generalized
 
 **Why is there no separate inference for recursive functions?**
 Every top-level function has a declared signature, and a recursive call is checked against it. The fixed point that HM needs for recursive definitions without annotations is never required.
+
+**Why is the arity part of a function type?**
+The marks of the parameters, the kind of closure and the sharing of work all differ between `fn(A, B) -> C` and `fn(A) -> fn(B) -> C`, so treating them as one type would lose guarantees the ownership model relies on (section 4.8). A function that takes its arguments one at a time has the curried type, and a partial application of a flat function is a lambda (`uniqueness-std.md`, P19).
 
 **What guarantees that the inferred types are correct?**
 For the core language, the soundness and completeness of HM inference [2]. The extensions are conservative: signatures only restrict what is accepted, and constraints only reject types that are not in their kind.

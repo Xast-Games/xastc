@@ -11,7 +11,7 @@ Designs that were considered and not chosen, and how the model corresponds to Ru
 | A `@NoClone` function modifier | A `*` parameter already gives the guarantee. |
 | Cloning inside every function at entry | Costs one clone per call even when the caller could hand the value over. Owned (`*`) parameters let the caller decide. |
 | Lazy cloning with static counts as the default | Needs an alias analysis through fields, containers, closures and calls, and a wrong count corrupts data instead of slowing the program. Kept as a later optimization that can only remove clones (P17). |
-| Run-time reference counts (as in Koka or Lean) | A counter in every value and counter updates on every copy and drop. Not Rust-like performance. A counted type only where the programmer asks for sharing (P15). |
+| Run-time reference counts (as in Koka or Lean) | A counter in every value and counter updates on every copy and drop. Not Rust-like performance. A counted type only where the programmer asks for sharing (P15), and the environment of a kept lambda, which never changes (2.7). |
 | Clean-style: an error instead of a clone, copies written by hand | Smallest and fully static, but loses the functional feel. Kept for opaque types, where the clone is an explicit extern function. |
 
 Related designs: Hylo (mutable value semantics with parameter conventions) is the closest; Clean and Futhark have uniqueness annotations.
@@ -32,5 +32,5 @@ What carried over from the earlier drafts: the signature alone tells read from t
 |---|---|
 | `&T -> &U`, a borrow into the argument | Not expressible. Use a copy, or `withAt` with a callback (P10) |
 | `&'a mut T -> &'a mut U`, reborrows | `modifyAt` with a callback |
-| references stored in structs, lifetimes | Not expressible: a read parameter cannot be returned, stored or captured |
+| references stored in structs, lifetimes | Not expressible: a read parameter cannot be returned, stored or captured in a kept lambda. A kept lambda owns its captures instead (2.7) |
 | `Rc<T>` and shared mutation | An opt-in counted type, later (P15) |
