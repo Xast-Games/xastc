@@ -1,3 +1,4 @@
+{-# LANGUAGE LambdaCase #-}
 {-# OPTIONS_GHC -Wno-orphans #-}
 module Xast.Error.Pretty where
 
@@ -100,6 +101,7 @@ instance PrintError SemError where
    printError (SEUndefinedError details) = printError details
    printError (SEDefinitionError details) = printError details
    printError (SETypeCheckError details) = printError details
+   printError (SEOwnershipError details) = printError details
 
 instance PrintError ImportError where
    printError :: ImportError -> IO ()
@@ -406,6 +408,28 @@ instance PrintError UndefinedError where
             ("Undefined module alias: " <> show (blue (show alias)))
             []
             [Hint "Add `use Module as Alias` or use an existing alias"]
+
+      in printReportAt filename report
+
+instance PrintError OwnershipError where
+   printError :: OwnershipError -> IO ()
+   printError (SESecondNameNotCopyable loc kind cause valueType) =
+      let Location pos _ len = loc
+          filename = sourceName pos
+          useMarker = (toPosition pos len filename, This (secondNameText kind))
+          (laterMarkers, hint) = case cause of
+            OldNameLive (Location laterPos _ laterLen) ->
+               ( [(toPosition laterPos laterLen filename, Where "The value is needed here again")]
+               , "Use the value only once, or make its type @Copyable"
+               )
+            NotOwned ->
+               ( []
+               , "The parameter is not marked `*`, so the function does not own the value. Mark it `*`, or make the type @Copyable"
+               )
+          report = errReport
+            ("A value of type `" <> typename valueType <> "` cannot be copied here")
+            (laterMarkers <> [useMarker])
+            [Hint hint]
 
       in printReportAt filename report
 
@@ -873,3 +897,12 @@ toPosition (SourcePos _ line col) len filename =
        endLine = startLine
        endCol = startCol + len
    in Position (startLine, startCol) (endLine, endCol) filename
+
+secondNameText :: SecondNameKind -> String
+secondNameText = \case
+   Rebound       -> "It is bound to a second name here"
+   Returned      -> "It is returned here"
+   Stored        -> "It is stored in another value here"
+   Captured      -> "A lambda captures it here"
+   PassedToTake  -> "It is passed to a `*` parameter here"
+   FieldHandedOn -> "This field is handed on here"

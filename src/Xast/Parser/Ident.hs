@@ -15,6 +15,7 @@ reserved =
    [ "type", "fn", "let", "in", "if", "then", "else"
    , "match", "system", "with", "extern"
    , "event", "res"
+   , "module", "exports", "use"
    ]
 
 genericIdent :: Parser Ident

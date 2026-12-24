@@ -28,6 +28,7 @@ data SemError
    | SEUndefinedError UndefinedError
    | SEDefinitionError DefinitionError
    | SETypeCheckError TypeCheckError
+   | SEOwnershipError OwnershipError
    deriving Show
 
 data ImportError
@@ -239,6 +240,20 @@ data UndefinedError
 instance ToSemError UndefinedError where
    toSemError :: UndefinedError -> SemError
    toSemError = SEUndefinedError
+
+-- | A value that needs a second name, but is not copyable.
+data OwnershipError
+   = SESecondNameNotCopyable
+      { location  :: Location        -- ^ the use that would need a copy
+      , kind      :: SecondNameKind
+      , cause     :: NoMoveCause     -- ^ the later use, or a parameter that owns nothing
+      , valueType :: Type
+      }
+   deriving Show
+
+instance ToSemError OwnershipError where
+   toSemError :: OwnershipError -> SemError
+   toSemError = SEOwnershipError
 
 -- | A declaration and its implementations that do not pair up.
 data DefinitionError

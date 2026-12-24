@@ -15,6 +15,7 @@ import Xast.SemAnalyzer.Desugar (desugarProgram)
 import Xast.SemAnalyzer.Imports (importAnalysis)
 import Xast.SemAnalyzer.Liveness (analyzeLiveness)
 import Xast.SemAnalyzer.Monad
+import Xast.SemAnalyzer.OwnershipErrors (reportRejectedUses)
 import Xast.SemAnalyzer.Ownership (checkOwnership)
 import Xast.SemAnalyzer.ResolveNames (resolveNames)
 import Xast.SemAnalyzer.TypeCheck (typeCheck)
@@ -61,7 +62,7 @@ fullAnalysis reportWarnings saveFile programs packageOfModule target = do
    (programsDesugared, symTable6, warnings6) <- ExceptT $ pure $ runPhase env symTable5 (forM programsZonked desugarProgram)
    lift $ reportWarnings warnings6
 
-   (programsLivenessAnalyzed, symTable7, warnings7) <- ExceptT $ pure $ runPhase env symTable6 (forM programsDesugared analyzeLiveness)
+   (programsLivenessAnalyzed, symTable7, warnings7) <- ExceptT $ pure $ runPhase env symTable6 (forM programsDesugared analyzeLiveness >>= checkedUses)
 
    let warningsCount = sum $ map length [warnings1, warnings2, warnings3, warnings4, warnings5, warnings6]
 
@@ -120,6 +121,11 @@ collectCtorSpans symTable = M.fromList
          | otherwise                   = S.size typeSignature.ctors
 
 -- | Checks @Copyable, @Pod and @Drop once every type usage is qualified.
+checkedUses :: [Program LivenessAnalyzed] -> SemAnalyzer [Program LivenessAnalyzed]
+checkedUses programs = do
+   forM_ programs reportRejectedUses
+   pure programs
+
 checkedOwnership :: [Program Parsed] -> SemAnalyzer [Program Parsed]
 checkedOwnership programs = do
    forM_ programs checkOwnership

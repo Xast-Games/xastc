@@ -48,7 +48,14 @@ in n
 ```
 
 - Branches may free in different places: each arm frees what dies in it.
-- A record whose fields were partly moved out frees the rest of its fields when the record dies.
+- A record whose fields were partly moved out frees the rest of its fields when the record dies. Only a type without `@Drop` can be partly moved: `@Drop` needs all fields `@Pod`, and a `@Pod` field is copied, never moved. [decided]
+
+**Where the frees go** [proposed]. The analysis and the lowering share the work, and nothing is decided at run time (no drop flags):
+
+- The analysis records where an owned variable dies: after the call, `match` or `let` value that holds its last use on this path (a borrowed argument must outlive the call), and at the start of an arm that does not use it while another arm does. A variable that is never used dies where it is bound.
+- The lowering walks forward and keeps, for every variable, the paths moved out of it so far (from the `Move` decisions; a record update fills its updated fields again). At a death it frees the variable except those paths.
+- At a join, an arm that moved fewer paths than another frees the difference at its end. Those parts are dead after the join, otherwise the move would have been a clone.
+- A part that is never used is freed with the rest at the death of the variable, not at its own last use. That is later than necessary, and it is the price of one death point per variable.
 - A **type that owns memory** through a `RawPtr` declares its destructor with `@Drop(fn)`, and the compiler calls it at the last use. Such a type is copied only by the function named in `@Copyable(fn)` (`uniqueness.md`, 2.5):
 
 ```haskell
@@ -195,7 +202,7 @@ fn appendString left right = left { bytes = append left.bytes right.bytes };
 1. The ownership analysis in `uniqueness-implementation.md` (its step 3).
 2. Define the `Std.Alloc` intrinsics in the compiler (`nullPtr`, `isNullPtr`, `alloc`, `realloc`, `free`, `ptrRead`, `ptrWrite`, `ptrOffset`, `ptrCopy`, `ptrMove`) and `sizeOf`.
 3. Check `@Drop(fn)` on types: allowed only when all fields are `@Pod` (parsing is done).
-4. Insert frees after the analysis: generated code for types defined in Xast, the `@Drop` function for opaque types.
+4. Insert frees after the analysis (section 4, "Where the frees go"): death points in the analysis, moved paths and joins in the lowering; generated code for types defined in Xast, the `@Drop` function for opaque types.
 5. Box recursive fields by the rule in section 8, in the layout of type definitions, and report types with no finite value as errors.
 6. The allocations section of `--report-costs`.
 7. Reuse of dead cells.

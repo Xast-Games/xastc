@@ -66,6 +66,15 @@ identTests = TestList
       assertFails fnIdent "match"
 
    , TestCase $
+      assertFails fnIdent "use"
+
+   , TestCase $
+      assertFails varIdent "module"
+
+   , TestCase $
+      assertFails fnIdent "exports"
+
+   , TestCase $
       assertParses fnIdent "map'"
       (Ident "map'")
 

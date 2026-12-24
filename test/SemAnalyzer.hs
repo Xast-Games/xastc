@@ -21,7 +21,8 @@ import Test.HUnit
 import Xast.AST
    ( PackageName, stdPackageName, Program (..), ModuleDef (..), Ident (..)
    , Expr (..), Stmt (..), Func (..), FuncImpl (..)
-   , LivenessAnalyzed (..), NoMoveOutcome (..), OwnershipDecision (..), Type (..)
+   , LivenessAnalyzed (..), NoMoveCause (..), NoMoveOutcome (..), OwnershipDecision (..)
+   , SecondNameKind (..), Type (..)
    )
 import Xast.Codegen.C.Intrinsics (intrinsicBodies)
 import Xast.Error.Types
@@ -112,7 +113,7 @@ declarationTests = TestList
       [ "type X = A | A;" ]
 
    , named "extern type declared twice" $ assertRejected isExternTypeRedeclaration $ inModule
-      [ "extern type Int;" ]
+      [ "@Pod extern type Int;" ]
 
    , named "extern function declared twice" $ assertRejected isExternFnRedeclaration $ inModule
       [ "extern fn opAdd(Int, Int) -> Int;" ]
@@ -147,7 +148,7 @@ importTests = TestList
    [ named "import everything from another module" $ assertAnalyzes
       [ moduleSource
          [ "module A exports *"
-         , "extern type Int;"
+         , "@Pod extern type Int;"
          , "fn inc (Int) -> Int;"
          , "fn inc x = x;"
          ]
@@ -207,7 +208,7 @@ importTests = TestList
       [ moduleSource
          [ "module A exports *"
          , "use A *"
-         , "extern type Int;"
+         , "@Pod extern type Int;"
          ]
       ]
 
@@ -215,7 +216,7 @@ importTests = TestList
       [ moduleSource
          [ "module A exports *"
          , "use Nope *"
-         , "extern type Int;"
+         , "@Pod extern type Int;"
          ]
       ]
 
@@ -232,7 +233,7 @@ importTests = TestList
    , named "importing a name the module does not export" $ assertRejected isPrivateImports
       [ moduleSource
          [ "module A exports { Int }"
-         , "extern type Int;"
+         , "@Pod extern type Int;"
          , "extern type Hidden;"
          ]
       , moduleSource ["module B exports *", "use A { Hidden }", "extern type Z;"]
@@ -241,7 +242,7 @@ importTests = TestList
    , named "exporting a name that is not declared" $ assertRejected isInvalidExport
       [ moduleSource
          [ "module A exports { nope }"
-         , "extern type Int;"
+         , "@Pod extern type Int;"
          ]
       ]
 
@@ -299,7 +300,7 @@ importTests = TestList
       , moduleSource
          [ "module B exports *"
          , "use A *"
-         , "extern type Int;"
+         , "@Pod extern type Int;"
          ]
       ]
 
@@ -646,7 +647,7 @@ exhaustivenessTests = TestList
       ]
 
    , named "let with the only constructor of a type" $ assertAnalyzes $ inModule
-      [ "type Wrap = Wrap Int;"
+      [ "@Pod type Wrap = Wrap Int;"
       , "fn f (Wrap) -> Int;"
       , "fn f w = let (Wrap n) = w in n;"
       ]
@@ -1082,7 +1083,7 @@ inIntrinsicModule :: [Text] -> [Text]
 inIntrinsicModule declarations =
    let prelude =
          [ "module T exports *"
-         , "extern type Int;"
+         , "@Pod extern type Int;"
          , "extern type Long;"
          , "extern type Double;"
          , "extern type String;"
@@ -1102,7 +1103,7 @@ inIntrinsicModule declarations =
 preludeLines :: [Text]
 preludeLines =
    [ "module T exports *"
-   , "extern type Int;"
+   , "@Pod extern type Int;"
    , "type Bool = True | False;"
    , "extern fn opAdd(Int, Int) -> Int;"
    , "extern fn opEq(Int, Int) -> Bool;"
@@ -1120,7 +1121,7 @@ moduleSource = T.unlines
 moduleWithInc :: Text -> Text
 moduleWithInc moduleName = moduleSource
    [ "module " <> moduleName <> " exports *"
-   , "extern type Int;"
+   , "@Pod extern type Int;"
    , "fn inc (Int) -> Int;"
    , "fn inc x = x;"
    ]
@@ -1130,8 +1131,8 @@ moduleWithInc moduleName = moduleSource
 moduleWithPlayer :: Text -> Text
 moduleWithPlayer exportList = moduleSource
    [ "module A exports { " <> exportList <> " }"
-   , "extern type Int;"
-   , "type Player = Player { name : Int, hp : Int };"
+   , "@Pod extern type Int;"
+   , "@Pod type Player = Player { name : Int, hp : Int };"
    , "fn spawn (Int) -> Player;"
    , "fn spawn n = Player { name = n, hp = n };"
    ]
@@ -1139,7 +1140,7 @@ moduleWithPlayer exportList = moduleSource
 moduleWithBox :: Text -> Text
 moduleWithBox moduleName = moduleSource
    [ "module " <> moduleName <> " exports *"
-   , "type Box = Box;"
+   , "@Pod type Box = Box;"
    , "fn openBox (Box) -> Box;"
    , "fn openBox b = b;"
    ]
@@ -1247,7 +1248,7 @@ copyRequirementTests = TestList
    [ named "a @Pod value is cloned" $ assertOutcomes [Clone { inLoop = False }]
       [ "@Pod extern type N;", "fn f (N) -> N;", "fn f x = x;" ]
 
-   , named "an opaque value is rejected" $ assertOutcomes [Reject]
+   , named "an opaque value is rejected" $ assertCopyErrors [(Returned, ParameterNotOwned)]
       [ "extern type H;", "fn f (H) -> H;", "fn f x = x;" ]
 
    , named "a generic value is cloned if its type is copyable" $ assertOutcomes [requiring ["a"]]
@@ -1256,7 +1257,7 @@ copyRequirementTests = TestList
    , named "a conditionally copyable type needs its parameter" $ assertOutcomes [requiring ["a"]]
       [ "@Copyable type Box a = Box a;", "fn f (Box a) -> Box a;", "fn f x = x;" ]
 
-   , named "a conditionally copyable type with an opaque parameter is rejected" $ assertOutcomes [Reject]
+   , named "a conditionally copyable type with an opaque parameter is rejected" $ assertCopyErrors [(Returned, ParameterNotOwned)]
       [ "extern type H;", "@Copyable type Box a = Box a;", "fn f (Box H) -> Box H;", "fn f x = x;" ]
 
    , named "a type with a copyable parameter needs nothing" $ assertOutcomes [Clone { inLoop = False }]
@@ -1273,6 +1274,26 @@ assertOutcomes :: [NoMoveOutcome] -> [Text] -> Assertion
 assertOutcomes expected declarations = analyze (inModule declarations) >>= \case
    Left errors  -> assertFailure ("unexpected errors: " <> show errors)
    Right result -> assertEqual "outcomes" expected (outcomesOfFunction "f" result.progs)
+
+-- | Why a copy is needed, without the locations.
+data CopyReason
+   = NameUsedLater
+   | ParameterNotOwned
+   deriving (Eq, Show)
+
+-- | The program is rejected only because these uses need a copy that cannot be made, in order.
+assertCopyErrors :: [(SecondNameKind, CopyReason)] -> [Text] -> Assertion
+assertCopyErrors expected declarations = analyze (inModule declarations) >>= \case
+   Right _     -> assertFailure "expected an error, but the analysis succeeded"
+   Left errors -> assertEqual "errors" expected
+      [ (kind, reasonOf cause)
+      | SEOwnershipError (SESecondNameNotCopyable { kind, cause }) <- errors
+      ]
+
+reasonOf :: NoMoveCause -> CopyReason
+reasonOf = \case
+   OldNameLive {} -> NameUsedLater
+   NotOwned       -> ParameterNotOwned
 
 outcomesOfFunction :: Text -> [Program LivenessAnalyzed] -> [NoMoveOutcome]
 outcomesOfFunction name programs =
@@ -1374,7 +1395,27 @@ fieldPathTests = TestList
          , "fn f s = s { items = grow s.items, count = bump s.count };"
          ] )
 
-   , named "a moved field while the whole record is used later" $ assertOutcomes [Reject]
+   , named "two elements of a tuple are moved apart" $ assertOutcomes []
+      ( stateDeclarations ++
+         [ "extern fn both (*G, *G) -> N;"
+         , "fn f (*(G, G)) -> N;"
+         , "fn f t = both t.0 t.1;"
+         ] )
+
+   , named "the same element of a tuple is moved twice" $ assertCopyErrors [(FieldHandedOn, NameUsedLater)]
+      ( stateDeclarations ++
+         [ "extern fn both (*G, *G) -> N;"
+         , "fn f (*(G, G)) -> N;"
+         , "fn f t = both t.0 t.0;"
+         ] )
+
+   , named "a moved element while the whole tuple is used later" $ assertCopyErrors [(FieldHandedOn, NameUsedLater)]
+      ( stateDeclarations ++
+         [ "fn f (*(G, G)) -> (G, G);"
+         , "fn f t = let a = grow t.0, let b = t in b;"
+         ] )
+
+   , named "a moved field while the whole record is used later" $ assertCopyErrors [(FieldHandedOn, NameUsedLater)]
       ( stateDeclarations ++
          [ "fn f (*St) -> St;"
          , "fn f s = let a = grow s.items, let b = s in b;"
@@ -1386,13 +1427,13 @@ fieldPathTests = TestList
          , "fn f s = let a = grow s.items in bump s.count;"
          ] )
 
-   , named "a field of a bare parameter that is handed on" $ assertOutcomes [Reject]
+   , named "a field of a bare parameter that is handed on" $ assertCopyErrors [(FieldHandedOn, ParameterNotOwned)]
       ( stateDeclarations ++
          [ "fn f (St) -> G;"
          , "fn f s = s.items;"
          ] )
 
-   , named "a moved field that the update does not refill" $ assertOutcomes [Reject]
+   , named "a moved field that the update does not refill" $ assertCopyErrors [(FieldHandedOn, NameUsedLater)]
       ( stateDeclarations ++
          [ "fn f (*St) -> St;"
          , "fn f s = s { count = eat s.items };"
