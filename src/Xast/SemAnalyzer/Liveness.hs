@@ -1,5 +1,7 @@
 {-# LANGUAGE LambdaCase #-}
 {-# LANGUAGE RecordWildCards #-}
+{-# OPTIONS_GHC -Wno-unrecognised-pragmas #-}
+{-# HLINT ignore "Avoid lambda" #-}
 module Xast.SemAnalyzer.Liveness where
 
 import qualified Data.Map as M
@@ -50,7 +52,10 @@ analyzeFunction
    -> FuncImpl Desugared
    -> SemAnalyzer (FuncImpl LivenessAnalyzed)
 analyzeFunction marks impl = do
-   let env = WalkEnv { notOwned = borrowedParameters marks impl.body }
+   let env = WalkEnv
+         { notOwned       = borrowedParameters marks impl.body
+         , lambdaCaptures = M.empty
+         }
    (_, body') <- runReaderT (analyzeExpr (Handed Returned) M.empty impl.body) env
 
    return FuncImpl
@@ -80,22 +85,18 @@ analyzeExpr
    -> Walk (Needed, Expr LivenessAnalyzed)
 analyzeExpr usage neededAfter expr = case expr of
    ExpVar { info, bind, name }
-      | isLocal info.res -> do
-         decision <- case usage of
-            Handed kind ->
-               Just <$> decideUse kind info name neededAfter
-            ReadOnly ->
-               return Nothing
-
-         return
-            ( M.insert name info.location neededAfter
-            , ExpVar { info = livenessInfo decision info, ..}
-            )
-
+      | isLocal info.res -> analyzePath usage S.empty neededAfter expr
       | otherwise -> return
          ( neededAfter
          , ExpVar { info = livenessInfo Nothing info, ..}
          )
+
+   ExpVarGetter { info, base, getter } -> case placeOf expr of
+      Just _  -> analyzePath usage S.empty neededAfter expr
+      Nothing -> do
+         -- a field of a value that has no name
+         (needed, base') <- analyzeExpr ReadOnly neededAfter base
+         return (needed, ExpVarGetter { info = livenessInfo Nothing info, base = base', getter })
 
    ExpApp {} -> do
       let (callee, applications) = applicationSpineInfos expr
@@ -149,8 +150,10 @@ analyzeExpr usage neededAfter expr = case expr of
          )
 
    ExpLetIn { info, letIn } -> do
-      (neededInBody, body') <- analyzeExpr usage neededAfter letIn.bindExpr
-      (needed, bindings')   <- analyzeBindings neededInBody letIn.bindings
+      known <- asks (.lambdaCaptures)
+      let withLambdas env = env { lambdaCaptures = lambdaBindings known letIn.bindings }
+      (neededInBody, body') <- local withLambdas (analyzeExpr usage neededAfter letIn.bindExpr)
+      (needed, bindings')   <- local withLambdas (analyzeBindings neededInBody letIn.bindings)
 
       return
          ( needed
@@ -192,10 +195,49 @@ analyzeExpr usage neededAfter expr = case expr of
             }
          )
 
+   ExpLambda { info, lambda } -> do
+      let parameterNames = concatMap (patternNames . (.pat)) lambda.args
+      let readParameters = concatMap (patternNames . (.pat)) (filter ((== Read) . (.mark)) lambda.args)
+      let borrowedInside = S.union (S.fromList readParameters) (capturedNames lambda)
+
+      (neededInBody, body') <- local (borrowing borrowedInside) (analyzeExpr (Handed Returned) M.empty lambda.body)
+
+      let captured = withoutRoots (S.fromList parameterNames) neededInBody
+      let lambda' = Lambda
+            { args = map (\parameter -> fmap (livenessInfo Nothing) parameter) lambda.args
+            , body = body'
+            }
+
+      return
+         ( M.unionWith min neededAfter captured
+         , ExpLambda
+            { info = livenessInfo Nothing info
+            , lambda = lambda'
+            }
+         )
+
    ExpLit {} -> return (neededAfter, fmap (livenessInfo Nothing) expr)
    ExpCon {} -> return (neededAfter, fmap (livenessInfo Nothing) expr)
 
-   _ -> undefined
+   ExpRecUpdate { info, update } -> do
+      let updatedFields = S.fromList [assign.name.node | assign <- update.assigns]
+      let valuesAsStored = map ((Handed Stored,) . (.value)) update.assigns
+
+      -- The new record is built after its values, from what the base still holds
+      (neededWithoutValues, base') <- analyzeRestOf updatedFields neededAfter update.base
+      (needed, values') <- analyzeEach neededWithoutValues valuesAsStored
+      let appendValue assign value' = RecAssign { name = assign.name, value = value' }
+
+      return
+         ( needed
+         , ExpRecUpdate
+            { info = livenessInfo Nothing info
+            , update = RecUpdate
+               { base = base'
+               , assigns = zipWith appendValue update.assigns values'
+               }
+            }
+         )
 
 analyzeMatchExpr
    :: Usage
@@ -279,7 +321,7 @@ analyzeMatch
    -> Walk (Needed, MatchWing LivenessAnalyzed)
 analyzeMatch usage neededAfter armBorrowed match = do
    let boundNames = S.fromList (patternNames match.pat)
-   let afterBody  = M.withoutKeys neededAfter boundNames
+   let afterBody  = withoutRoots boundNames neededAfter
 
    (needed, body') <- local (borrowing armBorrowed) (analyzeExpr usage afterBody match.body)
 
@@ -291,7 +333,7 @@ analyzeMatch usage neededAfter armBorrowed match = do
    return (needed, match')
 
 borrowing :: S.Set VarName -> WalkEnv -> WalkEnv
-borrowing names env = WalkEnv { notOwned = S.union names env.notOwned }
+borrowing names env = env { notOwned = S.union names env.notOwned }
 
 analyzeScrutinee
    :: [Usage]
@@ -324,7 +366,7 @@ analyzeBinding
    -> Walk (Needed, [Let LivenessAnalyzed])
 analyzeBinding (needed, done) binding = do
    let boundNames = S.fromList (patternNames binding.pat)
-   let afterValue = M.withoutKeys needed boundNames
+   let afterValue = withoutRoots boundNames needed
    let usage =
          if null boundNames then
             ReadOnly
@@ -347,8 +389,13 @@ analyzeCall
    -> [Usage]
    -> Walk (Needed, Expr LivenessAnalyzed)
 analyzeCall neededAfter callee applications usages
+   -- a partial application only reads its arguments
+   | length applications < length usages
+   , all isReadOnly (take (length applications) usages) =
+      analyzeCall neededAfter callee applications (take (length applications) usages)
+
    | length applications < length usages = todo__ $
-      "Partial application is not supported in ownership analysis yet: "
+      "Partial application of a parameter marked with * is not supported in ownership analysis yet: "
       ++ show (length usages) ++ " argument usages with "
       ++ show (length applications) ++ " args given."
 
@@ -365,6 +412,11 @@ analyzeCall neededAfter callee applications usages
       let rebuiltApp = foldl applyOne callee' (zip (map fst applications) args')
 
       return (neededWithCallee, rebuiltApp)
+
+isReadOnly :: Usage -> Bool
+isReadOnly = \case
+   ReadOnly -> True
+   Handed _ -> False
 
 analyzeEach
    :: Needed
@@ -432,10 +484,10 @@ cloneOutcome = \case
 decideUse
    :: SecondNameKind
    -> Desugared
-   -> VarName
+   -> Path
    -> Needed
    -> Walk OwnershipDecision
-decideUse kind info name neededAfter = do
+decideUse kind info path neededAfter = do
    env      <- ask
    requirement <- lift $ copyRequirement info.ty
    let noMove cause = NoMove
@@ -444,7 +496,126 @@ decideUse kind info name neededAfter = do
          , ..
          }
 
-   return $ case M.lookup name neededAfter of
-      _ | name `S.member` env.notOwned -> noMove NotOwned
-      Just laterUse                    -> noMove (OldNameLive laterUse)
-      Nothing                          -> Move
+   return $ case laterUse path neededAfter of
+      _ | path.root `S.member` env.notOwned -> noMove NotOwned
+      Just location                         -> noMove (OldNameLive location)
+      Nothing                               -> Move
+
+-- | A name, or a field of a name, with the root name and the getters down to it.
+placeOf :: Expr Desugared -> Maybe (VarName, [Getter])
+placeOf = \case
+   ExpVar { info, name } | isLocal info.res -> Just (name, [])
+   ExpVarGetter { base, getter }            -> fmap (\(name, getters) -> (name, getters ++ [getter])) (placeOf base)
+   _                                        -> Nothing
+
+-- | A use of a name or of a field path. The fields in @except@ are not part of the use.
+analyzePath
+   :: Usage
+   -> S.Set FieldName
+   -> Needed
+   -> Expr Desugared
+   -> Walk (Needed, Expr LivenessAnalyzed)
+analyzePath usage except neededAfter expr = case placeOf expr of
+   Nothing -> analyzeExpr usage neededAfter expr
+   Just (name, getters) -> do
+      let path = Path { root = name, fields = getters, except }
+      let info = exprAnnotation expr
+      let kind handed = if null getters then handed else FieldHandedOn
+      decision <- case usage of
+         Handed handed -> Just <$> decideUse (kind handed) info path neededAfter
+         ReadOnly      -> return Nothing
+
+      -- a lambda bound to this name keeps its captures alive
+      captures <- asks (M.findWithDefault S.empty name . (.lambdaCaptures))
+      let keptAlive = M.fromList [(wholeName captured, info.location) | captured <- S.toList captures]
+
+      return
+         ( M.insert path info.location (M.union keptAlive neededAfter)
+         , withDecision decision expr
+         )
+
+withDecision :: Maybe OwnershipDecision -> Expr Desugared -> Expr LivenessAnalyzed
+withDecision decision = \case
+   ExpVar { info, bind, name } ->
+      ExpVar { info = livenessInfo decision info, bind, name }
+   ExpVarGetter { info, base, getter } ->
+      ExpVarGetter { info = livenessInfo decision info, base = fmap (livenessInfo Nothing) base, getter }
+   other -> fmap (livenessInfo Nothing) other
+
+-- | The base of a record update hands on its fields that the update does not replace.
+analyzeRestOf
+   :: S.Set FieldName
+   -> Needed
+   -> Expr Desugared
+   -> Walk (Needed, Expr LivenessAnalyzed)
+analyzeRestOf replaced neededAfter base = case placeOf base of
+   Just _  -> analyzePath (Handed Stored) replaced neededAfter base
+   Nothing -> analyzeExpr (Handed Stored) neededAfter base
+
+-- | For each name bound to a lambda: what the lambda captures, through other lambdas too.
+lambdaBindings
+   :: M.Map VarName (S.Set VarName)  -- ^ the lambdas bound outside
+   -> [Let Desugared]
+   -> M.Map VarName (S.Set VarName)
+lambdaBindings = foldl addLambdaBinding
+
+addLambdaBinding
+   :: M.Map VarName (S.Set VarName)
+   -> Let Desugared
+   -> M.Map VarName (S.Set VarName)
+addLambdaBinding known binding = case (binding.pat, binding.value) of
+   (PatVar { name }, ExpLambda { lambda }) ->
+      let captured = capturedNames lambda
+          viaLambdas = map (\other -> M.findWithDefault S.empty other known) (S.toList captured)
+      in M.insert name (S.unions (captured : viaLambdas)) known
+   _ -> known
+
+-- | The local names a lambda uses and does not bind.
+capturedNames :: Lambda Desugared -> S.Set VarName
+capturedNames lambda =
+   let occurrences = concatMap (patternOccurrences . (.pat)) lambda.args ++ exprOccurrences lambda.body
+       boundIds    = S.fromList [binderId | LocalBinder { binderId } <- occurrences]
+   in S.fromList
+      [ useName
+      | LocalUse { useId, useName } <- occurrences
+      , useId `S.notMember` boundIds
+      ]
+
+-- | A use or a binder of a local name, by id.
+data Occurrence
+   = LocalUse    { useId :: LocalId, useName :: VarName }
+   | LocalBinder { binderId :: LocalId }
+
+exprOccurrences :: Expr Desugared -> [Occurrence]
+exprOccurrences = \case
+   ExpVar { info, name } -> case info.res of
+      Just (ResLocal localId) -> [LocalUse { useId = localId, useName = name }]
+      _                       -> []
+   ExpCon {}                     -> []
+   ExpLit {}                     -> []
+   ExpTuple { elements }         -> concatMap exprOccurrences elements
+   ExpList { elements }          -> concatMap exprOccurrences elements
+   ExpLambda { lambda }          -> concatMap (patternOccurrences . (.pat)) lambda.args ++ exprOccurrences lambda.body
+   ExpApp { head = callee, operand } -> exprOccurrences callee ++ exprOccurrences operand
+   ExpLetIn { letIn }            -> concatMap letOccurrences letIn.bindings ++ exprOccurrences letIn.bindExpr
+   ExpMatch { match }            -> exprOccurrences match.baseExpr ++ concatMap wingOccurrences match.matches
+   ExpIfThen { ifThenElse }      -> concatMap exprOccurrences [ifThenElse.ifExpr, ifThenElse.thenExpr, ifThenElse.elseExpr]
+   ExpRecConstruct { construct } -> concatMap (exprOccurrences . (.value)) construct.assigns
+   ExpRecUpdate { update }       -> exprOccurrences update.base ++ concatMap (exprOccurrences . (.value)) update.assigns
+   ExpVarGetter { base }         -> exprOccurrences base
+
+letOccurrences :: Let Desugared -> [Occurrence]
+letOccurrences binding = patternOccurrences binding.pat ++ exprOccurrences binding.value
+
+wingOccurrences :: MatchWing Desugared -> [Occurrence]
+wingOccurrences wing = patternOccurrences wing.pat ++ exprOccurrences wing.body
+
+patternOccurrences :: Pattern Desugared -> [Occurrence]
+patternOccurrences = \case
+   PatVar { info } -> case info.res of
+      Just (ResLocal localId) -> [LocalBinder { binderId = localId }]
+      _                       -> []
+   PatTuple { elements } -> concatMap patternOccurrences elements
+   PatList { elements }  -> concatMap patternOccurrences elements
+   PatCon { args }       -> concatMap patternOccurrences args
+   _                     -> []

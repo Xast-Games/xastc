@@ -250,10 +250,27 @@ applicationSpineInfos expr = go expr []
          head' -> 
             (head', accumulator)
 
+-- | The expressions directly inside an expression.
+subexpressions :: Expr a -> [Expr a]
+subexpressions = \case
+   ExpVar {}                     -> []
+   ExpCon {}                     -> []
+   ExpLit {}                     -> []
+   ExpTuple { elements }         -> elements
+   ExpList { elements }          -> elements
+   ExpLambda { lambda }          -> [lambda.body]
+   ExpApp { head = callee, operand } -> [callee, operand]
+   ExpLetIn { letIn }            -> map (.value) letIn.bindings ++ [letIn.bindExpr]
+   ExpMatch { match }            -> match.baseExpr : map (.body) match.matches
+   ExpIfThen { ifThenElse }      -> [ifThenElse.ifExpr, ifThenElse.thenExpr, ifThenElse.elseExpr]
+   ExpRecConstruct { construct } -> map (.value) construct.assigns
+   ExpRecUpdate { update }       -> update.base : map (.value) update.assigns
+   ExpVarGetter { base }         -> [base]
+
 data Getter
    = GetField FieldName
    | GetTupleField Int
-   deriving (Eq, Show)
+   deriving (Eq, Ord, Show)
 
 data RecConstruct a = RecConstruct
    { bind      :: ModBind

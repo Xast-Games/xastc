@@ -20,7 +20,7 @@ import Test.HUnit
 
 import Xast.AST
    ( PackageName, stdPackageName, Program (..), ModuleDef (..), Ident (..)
-   , Expr (..), Stmt (..), Func (..), FuncImpl (..), Match (..), MatchWing (..)
+   , Expr (..), Stmt (..), Func (..), FuncImpl (..)
    , LivenessAnalyzed (..), NoMoveOutcome (..), OwnershipDecision (..), Type (..)
    )
 import Xast.Codegen.C.Intrinsics (intrinsicBodies)
@@ -48,6 +48,9 @@ tests = TestList
    , TestLabel "Unique variants"      uniqueVariantTests
    , TestLabel "Copyability"          copyabilityTests
    , TestLabel "Copy requirements"    copyRequirementTests
+   , TestLabel "Lambda captures"      lambdaCaptureTests
+   , TestLabel "Arity of functions"   arityTests
+   , TestLabel "Field paths"          fieldPathTests
    , TestLabel "Parameter modes"      parameterModeTests
    , TestLabel "Systems"              systemTests
    ]
@@ -1280,11 +1283,154 @@ outcomesOfFunction name programs =
    , NoMove { outcome } <- decisionsIn impl.body
    ]
 
+-- | The decisions of every annotated node, in the order of the source.
 decisionsIn :: Expr LivenessAnalyzed -> [OwnershipDecision]
-decisionsIn = \case
-   ExpVar { info }    -> maybe [] pure info.decision
-   ExpMatch { match } -> concatMap (decisionsIn . (.body)) match.matches
-   _                  -> []
+decisionsIn = foldMap (maybe [] pure . (.decision))
+
+-- #### ARITY OF FUNCTION VALUES ####
+
+-- | The declarations of the logger examples.
+loggerDeclarations :: [Text]
+loggerDeclarations =
+   [ "extern type S;"
+   , "extern fn log (S, S) -> ();"
+   , "extern fn withLogger (fn(fn(S, S) -> ()) -> ()) -> ();"
+   ]
+
+arityTests :: Test
+arityTests = TestList
+   [ named "a callback that applies its parameter to two arguments" $ assertAnalyzes $ inModule $ loggerDeclarations ++
+      [ "fn run (S) -> ();"
+      , "fn run s = withLogger (.\\write -> write s s);"
+      ]
+
+   , named "a partial application of the callback parameter" $ assertAnalyzes $ inModule $ loggerDeclarations ++
+      [ "fn run (S) -> ();"
+      , "fn run s = withLogger (.\\write -> let warn = write s in warn s);"
+      ]
+
+   , named "a local helper that applies its parameter to two arguments" $ assertAnalyzes $ inModule $ loggerDeclarations ++
+      [ "fn run (S) -> ();"
+      , "fn run s = let combine = .\\op a b -> op a b in combine log s s;"
+      ]
+
+   , named "the longest application decides the arity" $ assertAnalyzes $ inModule $ loggerDeclarations ++
+      [ "fn run (S) -> ();"
+      , "fn run s = let relay = .\\write -> let warn = write s, let done = write s s in warn s in relay log;"
+      ]
+
+   , named "one argument for a function of two" $ assertRejected isTypeError $ inModule $ loggerDeclarations ++
+      [ "fn run (S) -> ();"
+      , "fn run s = let warnLogger = .\\write -> write s in warnLogger log;"
+      ]
+
+   , named "a curried function for a lambda that applies two arguments" $ assertRejected isTypeError $ inModule $ loggerDeclarations ++
+      [ "fn makeLogger (S) -> fn(S) -> ();"
+      , "fn makeLogger level = log level;"
+      , "fn run (S) -> ();"
+      , "fn run s = let relay = .\\f -> f s s in relay makeLogger;"
+      ]
+
+   , named "a lambda takes the mark of the expected parameter" $ assertAnalyzes $ inModule
+      [ "extern type S;"
+      , "extern fn each (fn(*S) -> S) -> ();"
+      , "fn run () -> ();"
+      , "fn run = each (.\\x -> x);"
+      ]
+
+   , named "a lambda may write the mark of the expected parameter" $ assertAnalyzes $ inModule
+      [ "extern type S;"
+      , "extern fn each (fn(*S) -> S) -> ();"
+      , "fn run () -> ();"
+      , "fn run = each (.\\ *x -> x);"
+      ]
+
+   , named "a lambda may not take what the expected parameter only reads" $ assertRejected isTypeError $ inModule
+      [ "extern type S;"
+      , "extern fn peek (fn(S) -> S) -> ();"
+      , "fn run () -> ();"
+      , "fn run = peek (.\\ *x -> x);"
+      ]
+   ]
+
+-- #### FIELD PATHS ####
+
+-- | A record with a field that cannot be copied and one that can.
+stateDeclarations :: [Text]
+stateDeclarations =
+   [ "@Pod extern type N;"
+   , "extern type G;"
+   , "type St = St { items : G, count : N };"
+   , "extern fn grow (*G) -> G;"
+   , "extern fn eat (*G) -> N;"
+   , "extern fn bump (N) -> N;"
+   ]
+
+fieldPathTests :: Test
+fieldPathTests = TestList
+   [ named "a moved field is refilled by the update" $ assertOutcomes []
+      ( stateDeclarations ++
+         [ "fn f (*St) -> St;"
+         , "fn f s = s { items = grow s.items, count = bump s.count };"
+         ] )
+
+   , named "a moved field while the whole record is used later" $ assertOutcomes [Reject]
+      ( stateDeclarations ++
+         [ "fn f (*St) -> St;"
+         , "fn f s = let a = grow s.items, let b = s in b;"
+         ] )
+
+   , named "a moved field while another field is used later" $ assertOutcomes []
+      ( stateDeclarations ++
+         [ "fn f (*St) -> N;"
+         , "fn f s = let a = grow s.items in bump s.count;"
+         ] )
+
+   , named "a field of a bare parameter that is handed on" $ assertOutcomes [Reject]
+      ( stateDeclarations ++
+         [ "fn f (St) -> G;"
+         , "fn f s = s.items;"
+         ] )
+
+   , named "a moved field that the update does not refill" $ assertOutcomes [Reject]
+      ( stateDeclarations ++
+         [ "fn f (*St) -> St;"
+         , "fn f s = s { count = eat s.items };"
+         ] )
+   ]
+
+-- #### LAMBDA CAPTURES ####
+
+lambdaCaptureTests :: Test
+lambdaCaptureTests = TestList
+   [ named "a lambda body reads what it captures" $ assertOutcomes [Clone { inLoop = False }]
+      [ "@Pod extern type N;"
+      , "extern fn make (N) -> N;"
+      , "fn f (N) -> N;"
+      , "fn f n = let k = make n, let g = .\\x -> k in g n;"
+      ]
+
+   , named "a capture lives while the lambda is used" $ assertOutcomes [Clone { inLoop = False }, Clone { inLoop = False }]
+      [ "@Pod extern type N;"
+      , "extern fn make (N) -> N;"
+      , "fn f (N) -> N;"
+      , "fn f n = let k = make n, let g = .\\x -> k, let m = k in g m;"
+      ]
+
+   , named "a capture is moved when the lambda is not used again" $ assertOutcomes [Clone { inLoop = False }]
+      [ "@Pod extern type N;"
+      , "extern fn make (N) -> N;"
+      , "fn f (N) -> N;"
+      , "fn f n = let k = make n, let g = .\\x -> k, let m = k in m;"
+      ]
+
+   , named "a lambda captures through another lambda" $ assertOutcomes [Clone { inLoop = False }, Clone { inLoop = False }]
+      [ "@Pod extern type N;"
+      , "extern fn make (N) -> N;"
+      , "fn f (N) -> N;"
+      , "fn f n = let k = make n, let g = .\\x -> k, let h = .\\y -> g y, let m = k in h m;"
+      ]
+   ]
 
 -- #### UNREACHABLE PATTERNS ####
 

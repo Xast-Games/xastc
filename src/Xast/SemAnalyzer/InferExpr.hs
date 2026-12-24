@@ -1,11 +1,12 @@
 {-# OPTIONS_GHC -Wno-unused-matches #-}
+{-# LANGUAGE LambdaCase #-}
 module Xast.SemAnalyzer.InferExpr where
 
 import qualified Data.Map as M
 import qualified Data.Set as S
 
 import Control.Applicative ((<|>))
-import Control.Monad (forM_, zipWithM, zipWithM_, forM, unless)
+import Control.Monad (foldM, forM_, replicateM, zipWithM, zipWithM_, forM, unless)
 
 import Data.Maybe (fromMaybe)
 
@@ -74,11 +75,7 @@ inferType imports expression = case expression of
             pure TyInvalid
       pure $ ExpCon (TypedInfo location exprType maybeResolution) (Just alias) name
 
-   ExpApp (ResolvedInfo location maybeResolution) head' operand -> do
-      typedHead    <- inferType imports head'
-      typedOperand <- inferType imports operand
-      exprType <- applyTypes location (typeOf typedHead) (typeOf typedOperand)
-      pure $ ExpApp (TypedInfo location exprType maybeResolution) typedHead typedOperand
+   ExpApp {} -> inferApplication imports expression
 
    ExpTuple (ResolvedInfo location maybeResolution) elements -> do
       typedElements <- mapM (inferType imports) elements
@@ -132,20 +129,8 @@ inferType imports expression = case expression of
       isExhaustive <- checkMatchExhaustive location scrutineeType (map (patOf . fst) typedWings)
       pure $ ExpMatch (TypedInfo location exprType maybeResolution) (Match typedScrutinee (map fst typedWings) isExhaustive)
 
-   ExpLambda (ResolvedInfo location maybeResolution) (Lambda args body) -> do
-      argTypeVars <- forM args $ const freshTyVar
-      inferred  <- zipWithM (inferPattern imports) argTypeVars (map (.pat) args)
-      let (typedPatterns, argVarMaps) = unzip inferred
-      zipWithM_ checkUndoubted argTypeVars typedPatterns
-      let typedArgs = zipWith (\param typed -> LambdaParam param.mark typed) args typedPatterns
-      let argVars = M.unions argVarMaps
-
-      typedBody <- withVars argVars (inferType imports body)
-
-      resolvedArgTypes <- mapM resolve argTypeVars
-      let markedArgTypes = zip (map (.mark) args) resolvedArgTypes
-      let exprType = functionType (map (uncurry MarkedType) markedArgTypes) [readOnly (typeOf typedBody)]
-      pure $ ExpLambda (TypedInfo location exprType maybeResolution) (Lambda typedArgs typedBody)
+   ExpLambda (ResolvedInfo location maybeResolution) lambda ->
+      inferLambda imports Nothing location maybeResolution lambda
 
    ExpRecConstruct (ResolvedInfo location maybeResolution) (RecConstruct bindAlias ctorName assigns) -> do
       maybeSymbol <- case bindAlias of
@@ -218,6 +203,120 @@ inferType imports expression = case expression of
             _ -> errSem (SEInvalidTupleIndex location baseType index) >> pure TyInvalid
 
       pure $ ExpVarGetter (TypedInfo location exprType maybeResolution) typedBaseExpression getter
+
+-- | Infers a whole application: an unknown head gets one parameter per argument.
+inferApplication :: [Located ImportDef] -> Expr Resolved -> SemAnalyzer (Expr Typed)
+inferApplication imports expression = do
+   let (headExpression, applications) = applicationSpineInfos expression
+   typedHead <- inferType imports headExpression
+   headType  <- resolve (typeOf typedHead)
+   case (headType, applications) of
+      (TyVar _, (firstInfo, _) : _) -> do
+         parameterTypes <- mapM (const freshTyVar) applications
+         returnType     <- freshTyVar
+         unify firstInfo.location headType (functionType (map readOnly parameterTypes) [readOnly returnType])
+      _ -> pure ()
+   foldM (applyOperand imports) typedHead applications
+
+applyOperand
+   :: [Located ImportDef]
+   -> Expr Typed                       -- ^ the function so far
+   -> (Resolved, Expr Resolved)        -- ^ the application and its argument
+   -> SemAnalyzer (Expr Typed)
+applyOperand imports typedFunction (ResolvedInfo location maybeResolution, operand) = do
+   functionType' <- resolve (typeOf typedFunction)
+   let expectedType = case functionType' of
+         TyFn (parameter : _) _ -> Just parameter.ty
+         _                      -> Nothing
+   typedOperand <- inferOperand imports expectedType operand
+   exprType <- applyTypes location (typeOf typedFunction) (typeOf typedOperand)
+   pure $ ExpApp (TypedInfo location exprType maybeResolution) typedFunction typedOperand
+
+-- | A lambda argument is checked against the parameter type, any other is inferred alone.
+inferOperand :: [Located ImportDef] -> Maybe Type -> Expr Resolved -> SemAnalyzer (Expr Typed)
+inferOperand imports expectedType operand = case operand of
+   ExpLambda (ResolvedInfo location maybeResolution) lambda ->
+      inferLambda imports expectedType location maybeResolution lambda
+   _ -> inferType imports operand
+
+inferLambda
+   :: [Located ImportDef]
+   -> Maybe Type  -- ^ the expected type
+   -> Location
+   -> Maybe Resolution
+   -> Lambda Resolved
+   -> SemAnalyzer (Expr Typed)
+inferLambda imports expectedType location maybeResolution (Lambda args body) = do
+   expectedParameters <- expectedParametersOf (length args) expectedType
+   argTypeVars <- case expectedParameters of
+      Just parameters -> pure (map (.ty) parameters)
+      Nothing         -> forM args (const freshTyVar)
+   let marks = case expectedParameters of
+         Just parameters -> zipWith inheritMark (map (.mark) args) (map (.mark) parameters)
+         Nothing         -> map (.mark) args
+
+   seedAppliedParameters location argTypeVars args body
+
+   inferred  <- zipWithM (inferPattern imports) argTypeVars (map (.pat) args)
+   let (typedPatterns, argVarMaps) = unzip inferred
+   zipWithM_ checkUndoubted argTypeVars typedPatterns
+   let typedArgs = zipWith LambdaParam marks typedPatterns
+   let argVars = M.unions argVarMaps
+
+   typedBody <- withVars argVars (inferType imports body)
+
+   resolvedArgTypes <- mapM resolve argTypeVars
+   let markedArgTypes = zipWith MarkedType marks resolvedArgTypes
+   let exprType = functionType markedArgTypes [readOnly (typeOf typedBody)]
+   pure $ ExpLambda (TypedInfo location exprType maybeResolution) (Lambda typedArgs typedBody)
+
+-- | The expected parameters, if there are as many as in the lambda.
+expectedParametersOf :: Int -> Maybe Type -> SemAnalyzer (Maybe [MarkedType])
+expectedParametersOf count = \case
+   Nothing       -> pure Nothing
+   Just expected -> do
+      resolved <- resolve expected
+      pure $ case resolved of
+         TyFn parameters _ | length parameters == count -> Just parameters
+         _                                              -> Nothing
+
+-- | An omitted @*@ is taken from the expected parameter; a written one stays.
+inheritMark :: Mark -> Mark -> Mark
+inheritMark written expected = case written of
+   Take -> Take
+   Read -> expected
+
+-- | A parameter applied in the body gets as many parameters as its longest application.
+seedAppliedParameters
+   :: Location
+   -> [Type]            -- ^ the type of each lambda parameter
+   -> [LambdaParam Resolved]
+   -> Expr Resolved
+   -> SemAnalyzer ()
+seedAppliedParameters location argTypeVars args body =
+   forM_ (zip argTypeVars args) $ \(argType, arg) -> case arg.pat of
+      PatVar { info = ResolvedInfo { res = Just (ResLocal localId) } } -> do
+         let count = longestApplication localId body
+         resolved <- resolve argType
+         case resolved of
+            TyVar _ | count > 0 -> do
+               parameterTypes <- replicateM count freshTyVar
+               returnType     <- freshTyVar
+               unify location resolved (functionType (map readOnly parameterTypes) [readOnly returnType])
+            _ -> pure ()
+      _ -> pure ()
+
+-- | The most arguments the local name is applied to in the expression.
+longestApplication :: LocalId -> Expr Resolved -> Int
+longestApplication target expression =
+   maximum (applicationLength target expression : map (longestApplication target) (subexpressions expression))
+
+-- | The arguments of the application at the root, if the local name is its head.
+applicationLength :: LocalId -> Expr Resolved -> Int
+applicationLength target expression = case applicationSpine expression of
+   (ExpVar { info = ResolvedInfo { res = Just (ResLocal localId) } }, arguments)
+      | localId == target -> length arguments
+   _ -> 0
 
 -- | Reports a field of another module's type that its module does not export.
 checkFieldVisible :: Location -> QualifiedIdent -> FieldName -> SemAnalyzer ()

@@ -89,7 +89,7 @@ A failed unification is **reported, not thrown**: checking continues so that mor
 | list `[a, b…]` | the elements are unified with the first element |
 | records | field types come from the constructor's signature and are unified with the field values |
 
-Because `TyFn` has a list of parameters and `applyTypes` consumes one argument at a time, partial application of a function with a known type is typed without currying function types. When the type of the head is still a variable, `applyTypes` builds nested one-parameter types today; section 4.8 replaces this.
+Because `TyFn` has a list of parameters and `applyTypes` consumes one argument at a time, partial application of a function with a known type is typed without currying function types. When the type of the head is still a variable, the whole application gives it one parameter per argument (section 4.8).
 
 ### 4.3 Let-polymorphism
 
@@ -127,7 +127,7 @@ The operators in `Std.Ops` are declared over kinds: `opAdd (number, number) -> n
 
 When the type-checking phase is complete, `zonkProgram` applies the final substitution to every node of the typed tree. A node whose type was recorded as `t3` before `t3 ↦ Int` was learned now carries `Int`. The tree is then desugared and lowered.
 
-### 4.8 Arity of function values [decided, not implemented yet]
+### 4.8 Arity of function values [decided, implemented]
 
 **The arity of a function is part of its type.** `fn(Int, Int) -> Int` and `fn(Int) -> fn(Int) -> Int` are different types, and nothing converts one into the other. Three things depend on it:
 
@@ -226,7 +226,7 @@ When the longest application is short, as in E2 (`write "warn"` has one argument
 | E4, one argument for a function of two | error | error, with a hint | error, with a hint |
 | E5, a curried function for two arguments | accepted | error | error |
 
-E5 is what is lost: it was accepted only because `g 1 2` used to give a curried type. A flat function such as `log` is the usual argument there, so the loss is small.
+The error for E4 is the ordinary type mismatch for now; the message that names both arities is not written yet. E5 is what is lost: it was accepted only because `g 1 2` used to give a curried type. A flat function such as `log` is the usual argument there, so the loss is small.
 
 **What stays an error.** In E4 the checker cannot know whether `write "warn"` calls a function of one parameter or partially applies one of two. The message names both arities: "`write` is applied to 1 argument, and `log` takes 2". The fix is a function with a signature, whose type is always known:
 
@@ -277,7 +277,7 @@ Without generalization, `id True` would bind `t0 ↦ Bool`, and `id 12` would fa
 | The substitution is an explicit immutable map, applied on demand | W, in representation | `resolve` corresponds to applying `S` to `τ` |
 | Pure code instead of mutable references or union-find | W, in style | a `State` monad over `Map Int Type` |
 | The final substitution is applied to the whole tree at the end | common in J-style checkers | `zonkProgram` |
-| The expected type is passed down | M, bidirectional | `inferPattern`, function bodies against signatures; lambda arguments are planned (4.8) |
+| The expected type is passed down | M, bidirectional | `inferPattern`, function bodies against signatures; lambda arguments (4.8) |
 | Mandatory signatures with rigid generics | bidirectional | `TypeCheck.hs`, `TyGnr` |
 
 The algorithm is **J**. The resemblance to W is in how the substitution is stored, not in how it is computed: substitutions are never returned or composed. The resemblance to M comes from the parts that check against known types, patterns and top-level signatures.
@@ -294,7 +294,7 @@ The algorithm is **J**. The resemblance to W is in how the substitution is store
 
 - **Chains in the substitution.** Without union-find or path compression, `resolve` walks a chain `t0 ↦ t1 ↦ … ↦ Int` on every lookup. Path compression, rewriting `t0 ↦ Int` once it is resolved, is a small change if it becomes necessary.
 - **Generalization scans the environment.** `generalize` resolves the type of every local name to find the variables that must stay free. OCaml avoids this scan with *levels*. It is not needed for current program sizes.
-- **The arity of an unknown function.** A parameter used as a function with no declared type gets nested one-parameter types, so `let apply = .\g -> g 1 2 in apply add` is rejected. Section 4.8 describes the fix.
+- **The message for a wrong arity.** A lambda that applies its parameter to one argument, given a function of two, is an ordinary type mismatch. The message that names both arities (4.8, E4) is not written.
 - **Clauses are checked separately**, before desugaring merges them into one `match`. This works because the signature fixes the types; it would have to change if signatures became optional.
 
 ## 9. Reading order in the code

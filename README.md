@@ -28,7 +28,7 @@ xastc dump STAGE [DIR]       print one stage: parsed, desugared, kira or c  (-m 
   - [x] Import resolution
   - [x] Type usages and name resolution
   - [x] Type inference
-    - [ ] Arity of unknown functions and expected types for lambda arguments, including the marks of their parameters (`docs/type-inference.md`, 4.8)
+    - [x] Arity of unknown functions and expected types for lambda arguments, including the marks of their parameters (`docs/type-inference.md`, 4.8)
   - [x] Match exhaustiveness and integer bounds
   - [x] Desugaring of clauses into one `match`
   - [x] Checks of `@Copyable`, `@Pod` and `@Drop`
