@@ -212,7 +212,7 @@ buildTupleDef arity instance' = do
    let fieldNames = map tupleFieldName [0 ..]
    let fields = zipWith (\name fieldType -> KirFieldDef { name = name, ty = fieldType }) fieldNames fieldTypes
    let mangledName = mangle instance'
-   let ctor = KirCtor { name = Ident mangledName, fields = fields }
+   let ctor = KirCtor { name = tupleCtor instance'.args, fields = fields }
 
    return KirTypeDef
       { name  = KirName mangledName
@@ -223,6 +223,15 @@ buildTupleDef arity instance' = do
 -- | Tuples are not declared in any module, so their name has none.
 tupleName :: Int -> QualifiedIdent
 tupleName arity = QualifiedIdent { moduleName = Nothing, name = Ident ("tup" <> tshow arity) }
+
+-- | The constructor of a tuple type: named like the type instance itself.
+tupleCtor
+   :: [Type]  -- ^ the types of the tuple elements, e.g. @[Int, Bool]@
+   -> CtorName
+tupleCtor elementTypes =
+   let tupleInstance = TypeInst { name = tupleName (length elementTypes), args = elementTypes }
+       mangledText = mangle tupleInstance
+   in Ident mangledText
 
 tupleArity :: QualifiedIdent -> Maybe Int
 tupleArity qualified = case qualified.moduleName of

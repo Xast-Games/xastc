@@ -12,7 +12,7 @@ import Xast.AST
 import Xast.Lowerer.DecisionTree
 import Xast.Lowerer.Expr (lowerExpr)
 import Xast.Lowerer.Monad (Lowerer, freshKirName, freshKirLocalId)
-import Xast.Lowerer.Mono (monoType, mangleCtor, qualifiedCtor)
+import Xast.Lowerer.Mono (monoType, mangleCtor, qualifiedCtor, tupleCtor)
 import Xast.Lowerer.Types
 import Xast.Utils.Generic (todoAt__, unreachableWith)
 
@@ -59,11 +59,12 @@ lowerMatchTo env resultType dest match = do
 
 rowPatterns :: Bool -> Int -> Pattern LivenessAnalyzed -> [Pattern LivenessAnalyzed]
 rowPatterns tupled columnCount = \case
-   PatTuple _ subPatterns | tupled, length subPatterns == columnCount -> subPatterns
-   PatTuple _ [single] | columnCount == 1 -> [single]
-   PatTuple info _ -> todoAt__ info.location.pos "tuple patterns"
-   other | columnCount == 1 -> [other]
-   other -> todoAt__ (patAnnotation other).location.pos "one pattern for several scrutinees"
+   PatTuple _ subPatterns
+      | tupled, length subPatterns == columnCount -> subPatterns
+
+   other
+      | columnCount == 1 -> [other]
+      | otherwise -> todoAt__ (patAnnotation other).location.pos "one pattern for several scrutinees"
 
 toPat
    :: M.Map ConstructorId Int       -- ^ constructor id -> number of constructors of its type
@@ -92,8 +93,20 @@ toPat spans fieldNamesOfCtor = \case
          _ -> unreachableWith ("unresolved constructor pattern " ++ show ident)
 
    PatTuple _ [single] -> toPat spans fieldNamesOfCtor single
-   PatTuple info _ -> todoAt__ info.location.pos "tuple patterns"
-   PatList info _  -> todoAt__ info.location.pos "list patterns"
+   PatTuple _ [] -> PWildCard
+
+   PatTuple _ subPatterns ->
+      let elementTypes = map patTy subPatterns
+          constructor = Con
+            { tag        = TagCtor (tupleCtor elementTypes)
+            , arity      = length subPatterns
+            , span       = 1
+            , fieldTys   = elementTypes
+            , fieldNames = map tupleFieldName [0 .. length subPatterns - 1]
+            }
+      in PCon constructor (map (toPat spans fieldNamesOfCtor) subPatterns)
+
+   PatList info _ -> todoAt__ info.location.pos "list patterns"
 
 data DTCtx = DTCtx
    { ctxEnv    :: M.Map LocalId KirValue

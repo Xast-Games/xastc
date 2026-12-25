@@ -69,9 +69,9 @@ instance PrintError XastError where
          ("`" <> compiler <> "` rejected the generated C in " <> outputDirectory <> " (see its output above)")
          [ Hint "If flecs.h is missing, pass --flecs DIR or set XAST_FLECS" ]
 
-   printError (XastNotImplemented feature position) =
+   printError XastNotImplemented { feature, position } =
       printMessage
-         ("Not implemented yet: " <> feature <> foldMap (\place -> " (at " <> sourcePosPretty place <> ")") position)
+         ("Not implemented yet: " <> feature <> positionSuffix position)
          [ Hint "This is a limit of xastc, not a mistake in the program" ]
 
    printError (XastPackageCycle packages) =
@@ -903,6 +903,12 @@ quotedName :: Ident -> String
 quotedName name = "`" <> show name <> "`"
 
 -- | An error without a source location, e.g. a missing package.
+-- | The place of a program in a message, e.g. @ (at Main.xst:4:10)@; nothing if it is unknown.
+positionSuffix :: Maybe SourcePos -> String
+positionSuffix = \case
+   Just place -> " (at " <> sourcePosPretty place <> ")"
+   Nothing    -> ""
+
 printMessage :: String -> [Note String] -> IO ()
 printMessage message notes =
    let report = Err Nothing message [] notes

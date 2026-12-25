@@ -32,5 +32,8 @@ todo__ :: String -> a
 todo__ feature = throw NotImplemented { feature = feature, position = Nothing }
 
 -- | Like 'todo__', for a feature asked for at a known place of the program.
-todoAt__ :: SourcePos -> String -> a
+todoAt__
+   :: SourcePos  -- ^ where the program asks for the feature
+   -> String     -- ^ the feature, e.g. @tuple patterns@
+   -> a
 todoAt__ place feature = throw NotImplemented { feature = feature, position = Just place }

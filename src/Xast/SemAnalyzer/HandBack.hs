@@ -118,12 +118,15 @@ checkLambda :: HandBackEnv -> (LivenessAnalyzed, Lambda LivenessAnalyzed) -> Sem
 checkLambda outer (info, lambda) = case info.ty of
    TyFn parameters results | any ((== Take) . (.mark)) results -> do
       let ownEnv = outer { owners = M.empty, shapes = M.empty, bundles = M.empty, copies = M.empty }
-      let env = foldl' (\current (position, parameter) -> bindPattern current (Just position) parameter.pat)
-            ownEnv (zip [0 ..] lambda.args)
+      let env = foldl' bindLambdaParameter ownEnv (zip [0 ..] lambda.args)
       for_ (pairedSlots parameters results) $ \(index, parameter) ->
          reportProblems Nothing (results !! index).ty
             (checkSlot env Slot { index, count = length results, parameter } lambda.body)
    _ -> pure ()
+
+-- | A lambda parameter stands for itself: its name is the parameter at that position.
+bindLambdaParameter :: HandBackEnv -> (Int, LambdaParam LivenessAnalyzed) -> HandBackEnv
+bindLambdaParameter env (position, parameter) = bindPattern env (Just position) parameter.pat
 
 -- | Every lambda in the expression, the inner ones too.
 lambdasIn :: Expr a -> [(a, Lambda a)]
@@ -343,9 +346,12 @@ bindWing :: HandBackEnv -> Expr LivenessAnalyzed -> Pattern LivenessAnalyzed -> 
 bindWing env scrutinee pattern' = case (scrutinee, pattern') of
    (ExpTuple { elements = parts }, PatTuple { elements = patterns })
       | length parts == length patterns ->
-         foldl' (\current (part, part') -> bindPattern current (identityOf current part) part')
-            env (zip parts patterns)
+         foldl' bindPart env (zip parts patterns)
    _ -> bindLet env (Let { pat = pattern', value = scrutinee })
+
+-- | A part of a matched tuple goes to the part of the pattern at the same place.
+bindPart :: HandBackEnv -> (Expr LivenessAnalyzed, Pattern LivenessAnalyzed) -> HandBackEnv
+bindPart env (part, pattern') = bindPattern env (identityOf env part) pattern'
 
 -- | A name bound to a parameter stands for it, and a pattern that takes it apart
 --   remembers into what.

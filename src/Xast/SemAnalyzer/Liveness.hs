@@ -204,7 +204,7 @@ analyzeExpr usage neededAfter expr = case expr of
 
       let captured = withoutRoots (S.fromList parameterNames) neededInBody
       let lambda' = Lambda
-            { args = map (\parameter -> fmap (livenessInfo Nothing) parameter) lambda.args
+            { args = map (fmap (livenessInfo Nothing)) lambda.args
             , body = body'
             }
 
