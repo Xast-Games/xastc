@@ -209,7 +209,7 @@ buildTupleDef arity instance' = do
       error ("wrong number of elements for tuple type " ++ show instance'.name)
 
    fieldTypes <- mapM monoType instance'.args
-   let fieldNames = map tupleFieldName [0 ..]
+   let fieldNames = tupleFieldNames arity
    let fields = zipWith (\name fieldType -> KirFieldDef { name = name, ty = fieldType }) fieldNames fieldTypes
    let mangledName = mangle instance'
    let ctor = KirCtor { name = tupleCtor instance'.args, fields = fields }

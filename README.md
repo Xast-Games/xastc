@@ -72,9 +72,9 @@ xastc dump STAGE [DIR]       print one stage: parsed, desugared, kira or c  (-m 
     - [x] Variables and direct calls
     - [x] `match`
     - [x] `let` with variable and wildcard patterns
-    - [ ] `let` with constructor and tuple patterns
+    - [x] `let` with constructor and tuple patterns
     - [ ] `if`
-    - [x] Tuples with several elements: values and patterns in `match` and parameters
+    - [x] Tuples with several elements: values, patterns in `match`, `let` and parameters, `t.0`
     - [ ] Lists
     - [ ] Records: construction, update and field access
     - [ ] Lambdas and partial application

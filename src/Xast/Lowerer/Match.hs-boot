@@ -11,3 +11,5 @@ lowerMatchTo
    -> KirDest
    -> Match LivenessAnalyzed
    -> Lowerer [KirInstruct]
+
+patTy :: Pattern LivenessAnalyzed -> Type

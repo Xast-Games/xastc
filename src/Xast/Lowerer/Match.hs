@@ -26,9 +26,10 @@ lowerMatchTo
    -> Match LivenessAnalyzed
    -> Lowerer [KirInstruct]
 lowerMatchTo env resultType dest match = do
+   let patterns = [pattern' | MatchWing pattern' _ <- match.matches]
    let (rootExprs, tupled) = case match.baseExpr of
-         ExpTuple _ elements -> (elements, True)
-         singleExpr          -> ([singleExpr], False)
+         ExpTuple _ elements | all (spreadsOver (length elements)) patterns -> (elements, True)
+         singleExpr -> ([singleExpr], False)
    let columnCount = length rootExprs
 
    lowered <- mapM (lowerExpr env) rootExprs
@@ -57,6 +58,12 @@ lowerMatchTo env resultType dest match = do
    treeInstrs <- lowerTreeInto context initialState dest tree
    pure (scrutInstrs ++ treeInstrs)
 
+-- | A tuple pattern with a pattern for each of the given number of elements.
+spreadsOver :: Int -> Pattern LivenessAnalyzed -> Bool
+spreadsOver count = \case
+   PatTuple _ subPatterns -> length subPatterns == count
+   _                      -> False
+
 rowPatterns :: Bool -> Int -> Pattern LivenessAnalyzed -> [Pattern LivenessAnalyzed]
 rowPatterns tupled columnCount = \case
    PatTuple _ subPatterns
@@ -64,7 +71,7 @@ rowPatterns tupled columnCount = \case
 
    other
       | columnCount == 1 -> [other]
-      | otherwise -> todoAt__ (patAnnotation other).location.pos "one pattern for several scrutinees"
+      | otherwise -> unreachableWith "one pattern for several scrutinees"
 
 toPat
    :: M.Map ConstructorId Int       -- ^ constructor id -> number of constructors of its type
@@ -102,7 +109,7 @@ toPat spans fieldNamesOfCtor = \case
             , arity      = length subPatterns
             , span       = 1
             , fieldTys   = elementTypes
-            , fieldNames = map tupleFieldName [0 .. length subPatterns - 1]
+            , fieldNames = tupleFieldNames (length subPatterns)
             }
       in PCon constructor (map (toPat spans fieldNamesOfCtor) subPatterns)
 

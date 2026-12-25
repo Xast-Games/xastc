@@ -126,6 +126,10 @@ data KirFieldDef = KirFieldDef
 tupleFieldName :: Int -> FieldName
 tupleFieldName index = Ident (T.pack ('_' : show index))
 
+-- | Names of the fields of a tuple-style payload with that many fields.
+tupleFieldNames :: Int -> [FieldName]
+tupleFieldNames count = map tupleFieldName [0 .. count - 1]
+
 -- | Every field of a payload with its name, in declaration order.
 payloadFields :: Payload -> [(Ident, Type)]
 payloadFields = \case
