@@ -29,6 +29,10 @@ data SemError
    | SEDefinitionError DefinitionError
    | SETypeCheckError TypeCheckError
    | SEOwnershipError OwnershipError
+   | SENotImplemented
+      { location :: Location  -- ^ the construct that the compiler cannot handle yet
+      , feature  :: String
+      }
    deriving Show
 
 data ImportError
@@ -451,6 +455,9 @@ data XastError
       { location :: Location  -- ^ the module header
       , expected :: Module    -- ^ the module the file path stands for
       , declared :: Module    -- ^ the module the header names
+      }
+   | XastNotImplemented
+      { feature :: String  -- ^ what the compiler does not support yet, e.g. @tuples in the lowerer@
       }
    | XastStdNotFound
       { directories :: [FilePath]  -- ^ where Std was looked for

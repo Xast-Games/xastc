@@ -14,10 +14,10 @@ import Control.Monad.State (MonadTrans (lift))
 import Data.Maybe (fromMaybe, listToMaybe)
 
 import Xast.AST
-import Xast.SemAnalyzer.Monad (SemAnalyzer)
+import Xast.Error.Types (SemError (..))
+import Xast.SemAnalyzer.Monad (SemAnalyzer, errSem)
 import Xast.SemAnalyzer.Ownership (copyRequirement)
 import Xast.SemAnalyzer.OwnershipTable
-import Xast.Utils.Generic (todo__)
 
 analyzeLiveness :: Program Desugared -> SemAnalyzer (Program LivenessAnalyzed)
 analyzeLiveness program = do
@@ -394,15 +394,19 @@ analyzeCall neededAfter callee applications usages
    , all isReadOnly (take (length applications) usages) =
       analyzeCall neededAfter callee applications (take (length applications) usages)
 
-   | length applications < length usages = todo__ $
-      "Partial application of a parameter marked with * is not supported in ownership analysis yet: "
-      ++ show (length usages) ++ " argument usages with "
-      ++ show (length applications) ++ " args given."
+   | length applications < length usages = do
+      lift $ errSem SENotImplemented
+         { location = (exprAnnotation callee).location
+         , feature  = "partial application of a parameter marked with `*` in the ownership analysis"
+         }
+      analyzeCall neededAfter callee applications (replicate (length applications) ReadOnly)
 
-   | length applications > length usages = todo__ $
-      "Functions returning functions are not supported in ownership analysis yet: "
-      ++ show (length usages) ++ " argument usages with "
-      ++ show (length applications) ++ " args given."
+   | length applications > length usages = do
+      lift $ errSem SENotImplemented
+         { location = (exprAnnotation callee).location
+         , feature  = "a function that returns a function, in the ownership analysis"
+         }
+      analyzeCall neededAfter callee applications (map (const ReadOnly) applications)
 
    | otherwise = do
       let args = map snd applications

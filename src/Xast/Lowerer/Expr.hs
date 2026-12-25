@@ -8,6 +8,8 @@ import Control.Monad.State (gets)
 
 import Data.Maybe (isJust)
 
+import Text.Megaparsec (sourcePosPretty)
+
 import Xast.AST
 import {-# SOURCE #-} Xast.Lowerer.Match (lowerMatchTo)
 import Xast.Lowerer.Monad (Lowerer, freshKirName, freshKirLocalId)
@@ -58,9 +60,24 @@ lowerExpr env expr = case expr of
       (bodyInstrs, bodyVal) <- lowerExpr env' letIn.bindExpr
       pure (bindInstrs ++ bodyInstrs, bodyVal)
 
-   unsupportedExpr -> todo__ $ 
-      "this expression form is not supported by the lowerer yet:\n" ++
-      show unsupportedExpr
+   unsupportedExpr -> todo__ (unsupportedForm unsupportedExpr)
+
+-- | What the lowerer cannot handle yet, named for the user, with its place in the source.
+unsupportedForm :: Expr LivenessAnalyzed -> String
+unsupportedForm expr =
+   let Location place _ _ = (exprAnnotation expr).location
+   in unsupportedDescription expr ++ " cannot be lowered yet, at " ++ sourcePosPretty place
+
+unsupportedDescription :: Expr a -> String
+unsupportedDescription = \case
+   ExpIfThen {}       -> "`if`"
+   ExpList {}         -> "A list"
+   ExpLambda {}       -> "A lambda"
+   ExpRecConstruct {} -> "A record construction"
+   ExpRecUpdate {}    -> "A record update"
+   ExpVarGetter {}    -> "A field access"
+   ExpLit {}          -> "This literal"
+   _                  -> "This expression"
 
 -- | A constructor applied to all its fields.
 lowerConstruct

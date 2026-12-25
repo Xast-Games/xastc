@@ -1714,4 +1714,14 @@ handBackTests = TestList
       [ "fn f (*C) -> *C;"
       , "fn f c = let g = .\\ *x -> x in g c;"
       ]
+
+   , named "a partial application of a * parameter is reported, not a crash" $ assertRejected isNotImplemented $ inModule
+      ( stateDeclarations ++
+         [ "extern fn pair (*G, *G) -> N;"
+         , "fn f (*G, *G) -> N;"
+         , "fn f a b = let p = pair a in p b;"
+         ] )
    ]
+
+isNotImplemented :: SemError -> Bool
+isNotImplemented = \case { SENotImplemented {} -> True; _ -> False }

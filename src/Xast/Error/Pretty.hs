@@ -69,6 +69,11 @@ instance PrintError XastError where
          ("`" <> compiler <> "` rejected the generated C in " <> outputDirectory <> " (see its output above)")
          [ Hint "If flecs.h is missing, pass --flecs DIR or set XAST_FLECS" ]
 
+   printError (XastNotImplemented feature) =
+      printMessage
+         ("Not implemented yet: " <> feature)
+         [ Hint "This is a limit of xastc, not a mistake in the program" ]
+
    printError (XastPackageCycle packages) =
       let path = intercalate " -> " (map unpack packages)
       in printMessage ("Packages depend on each other: " <> path) []
@@ -102,6 +107,11 @@ instance PrintError SemError where
    printError (SEDefinitionError details) = printError details
    printError (SETypeCheckError details) = printError details
    printError (SEOwnershipError details) = printError details
+   printError (SENotImplemented loc feature) =
+      modifierReport loc
+         ("Not implemented yet: " <> feature)
+         "The compiler does not support this yet"
+         (Just "This is a limit of xastc, not a mistake in the program")
 
 instance PrintError ImportError where
    printError :: ImportError -> IO ()

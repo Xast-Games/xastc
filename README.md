@@ -19,6 +19,7 @@ xastc dump STAGE [DIR]       print one stage: parsed, desugared, kira or c  (-m 
   - [x] Systems and modifiers
   - [ ] Query modifiers on components: `?T`, `!T`, `$T`
   - [x] Expressions and patterns
+  - [x] Reserved words, `use`, `module` and `exports` among them
   - [x] `*` marks on parameters and results in signatures
   - [x] `*` on lambda parameters
   - [ ] `copy` and `boxed` keywords
@@ -32,6 +33,7 @@ xastc dump STAGE [DIR]       print one stage: parsed, desugared, kira or c  (-m 
   - [x] Match exhaustiveness and integer bounds
   - [x] Desugaring of clauses into one `match`
   - [x] Checks of `@Copyable`, `@Pod` and `@Drop`
+  - [ ] `@Drop(fn)` only on a type whose fields are all `@Pod`
   - [ ] Ownership analysis (move, clone or error at each use)
     - [x] Variables, literals and constructors
     - [x] Application
@@ -39,12 +41,17 @@ xastc dump STAGE [DIR]       print one stage: parsed, desugared, kira or c  (-m 
     - [x] `let`
     - [x] `if`
     - [x] `match`
-    - [ ] Lambdas and captures
-    - [ ] Partial application
-    - [ ] Field access and record update
-    - [ ] Summaries of user functions
+    - [x] Field access, record update and liveness per field path
+    - [x] Borrowing lambdas and their captures
+    - [ ] Owning (kept) lambdas: the environment, `*` function parameters, the error for a lambda that must be kept
+    - [x] Partial application of read parameters
+    - [ ] Partial application of `*` parameters (reported as not implemented)
+    - [x] Errors for a use that needs a copy of a value that cannot be copied
+    - [x] Hand-back check of `*` results, for functions and lambdas
+    - [ ] Hand-back check and analysis of systems
+    - [ ] `CloneIf` at call sites and the requirements of generic parameters from a body (P13)
     - [ ] Loops and tail calls
-    - [ ] Driver that runs the analysis and reports its errors
+    - [ ] Where a variable dies, for freeing (`docs/memory.md`, 4)
   - [ ] Query modifiers in systems
     - [ ] `?T`: an optional component; it is an optional term of the query, and the body matches it as `Option T` (`Some`, `None`)
     - [ ] `!T`: a missing component; it is a term that must not match, and it is not an argument of the body
@@ -71,6 +78,7 @@ xastc dump STAGE [DIR]       print one stage: parsed, desugared, kira or c  (-m 
     - [ ] Lists
     - [ ] Records: construction, update and field access
     - [ ] Lambdas and partial application
+    - [ ] Partial application desugared into lambdas (P19)
     - [ ] `&&` and `||` with short-circuit (`docs/semantics.md`)
   - [ ] Lowering of definitions
     - [x] Functions whose body is a `match`
@@ -89,6 +97,11 @@ xastc dump STAGE [DIR]       print one stage: parsed, desugared, kira or c  (-m 
     - [x] Intrinsics
     - [x] Systems, components and tags (Flecs)
     - [x] Check of the generated C with a C compiler
+    - [ ] `extern fn` without `@Intrinsic` as a call of a C function, with its prototype
+    - [ ] `@Native("CName")` on `extern fn` and `extern type`: the name in C (`InitWindow`, `Color`)
+    - [ ] C types by value: an extern `@Pod` type with the C name, and a record with the layout of a C struct
+    - [ ] C strings for `const char*` parameters
+    - [ ] A shim header for what C cannot link to by name: macros and constants (`KEY_SPACE`, `RAYWHITE`)
     - [ ] `Char`, `String`, list and tuple literals
     - [ ] `error`: print the message and the location, then abort (`docs/semantics.md`)
     - [ ] Integer overflow: abort in debug, wrap in release; `wrapping*`, `saturating*`, `checked*` in `Std.Num`; division by zero always aborts (`docs/semantics.md`, 3)
@@ -103,6 +116,7 @@ xastc dump STAGE [DIR]       print one stage: parsed, desugared, kira or c  (-m 
 - [ ] Command line
   - [x] `check`, `build` and `dump`
   - [x] Errors and warnings with source spans and hints
+  - [x] A feature that is not supported yet ends with a compile error, not a crash
   - [ ] `build` produces a program
   - [ ] `--report-costs`
   - [ ] `run`, `new` and `test`
@@ -117,6 +131,7 @@ xastc dump STAGE [DIR]       print one stage: parsed, desugared, kira or c  (-m 
   - [ ] `[dataflow]` table and per-package modes
   - [ ] Dependency versions, a lock file and remote dependencies
   - [ ] Linking the C output of dependencies
+  - [ ] `[native]` table: headers, include directories, libraries and `pkg-config` packages, passed to the C compiler by `build`
 
 - [ ] Standard library
   - [x] `Prelude`, `Bool`, `Char`, `Num`, `Ops`, `Option`, `Result`, `String`, `Error`, `Function`, `Trace`
@@ -125,5 +140,17 @@ xastc dump STAGE [DIR]       print one stage: parsed, desugared, kira or c  (-m 
     - [ ] `FileSystem`
     - [ ] Registering them in the world for `| *R` resources
   - [ ] `Std.Alloc` intrinsics
+  - [ ] Effects: a token such as `*Frame`, taken and handed back by calls with side effects, orders them (`readInt (*Console) -> (Int, *Console)`)
   - [ ] `Vec`
   - [ ] `String` over bytes
+
+- [ ] Native bindings
+  - [ ] Rules for a binding, written in `docs/`:
+    - a leaf resource (`Texture`, `Sound`) is an `extern type` with `@Drop(unloadTexture)`
+    - a type that owns other resources (`Font`, `Material`) is an opaque `extern type` without fields, otherwise the compiler would free its parts a second time
+    - a function that gives a resource to a container takes it with `*` and does not hand it back: `setMaterialTexture (*Material, Int, *Texture) -> *Material`, so a later use or `unloadTexture` of the same texture is a compile error, not a double free
+    - the signature is trusted (`docs/uniqueness-questions.md`, P7): a wrong `*` brings the double free back
+  - [ ] An ownership table of the library, written by hand from its C sources (`UnloadMaterial` unloads the textures of its maps, `UnloadModel` does not); `raylib_api.json` does not say who owns what
+  - [ ] Declarations generated from `raylib_api.json`, with the table applied
+  - [ ] Raylib, a small slice for a demo: window (a token with `@Drop(closeWindow)`), frame loop on Flecs systems, shapes, text, keyboard
+  - [ ] The rest of the Raylib API

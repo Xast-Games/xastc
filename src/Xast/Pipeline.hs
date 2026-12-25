@@ -5,7 +5,7 @@ import qualified Data.Map as M
 import qualified Data.Text.Lazy as TL
 
 import Control.Applicative ((<|>))
-import Control.Exception (IOException, try)
+import Control.Exception (IOException, handle, try)
 import Control.Monad (forM_, unless, when)
 import Control.Monad.Except
 import Control.Monad.IO.Class (MonadIO (liftIO))
@@ -34,6 +34,7 @@ import Xast.Package (loadPackages, modulePackages, parsePackage, preludeImport)
 import Xast.SemAnalyzer.Pass (fullAnalysis)
 import Xast.SemAnalyzer.Types (AnalysisResult (..))
 import Xast.Utils.Compiler (Target (Target64))
+import Xast.Utils.Generic (NotImplemented (..))
 import Xast.Utils.Pretty
 
 -- | What every command needs to find a project.
@@ -217,15 +218,8 @@ selectPrograms wanted programs = case wanted of
 
 -- | Prints the errors or the success line, e.g. "Check completed with 2 warnings."
 report :: String -> ExceptT [XastError] IO Int -> IO ExitCode
-report what action = runExceptT action >>= \case
-   Left errors -> do
-      forM_ errors printError
-      putStrLn
-         (  show (red (bold (what <> " failed with ")))
-         ++ show (yellow (bold (show (length errors))))
-         ++ show (red (bold " errors."))
-         )
-      pure (ExitFailure 1)
+report what action = handle (notImplemented what) $ runExceptT action >>= \case
+   Left errors -> reportFailure what errors
 
    Right 0 -> do
       print $ green $ bold (what <> " completed.")
@@ -238,3 +232,17 @@ report what action = runExceptT action >>= \case
          ++ show (green (bold "."))
          )
       pure ExitSuccess
+
+-- | A feature that a stage does not support yet ends the command like any other error.
+notImplemented :: String -> NotImplemented -> IO ExitCode
+notImplemented what (NotImplemented feature) = reportFailure what [XastNotImplemented feature]
+
+reportFailure :: String -> [XastError] -> IO ExitCode
+reportFailure what errors = do
+   forM_ errors printError
+   putStrLn
+      (  show (red (bold (what <> " failed with ")))
+      ++ show (yellow (bold (show (length errors))))
+      ++ show (red (bold " errors."))
+      )
+   pure (ExitFailure 1)
