@@ -52,6 +52,7 @@ tests = TestList
    , TestLabel "Lambda captures"      lambdaCaptureTests
    , TestLabel "Arity of functions"   arityTests
    , TestLabel "Field paths"          fieldPathTests
+   , TestLabel "Hand-back"            handBackTests
    , TestLabel "Parameter modes"      parameterModeTests
    , TestLabel "Systems"              systemTests
    ]
@@ -1558,3 +1559,159 @@ assertUnreachable expected declarations = do
 
 isUnreachableWarning :: SemWarning -> Bool
 isUnreachableWarning = \case { SWUnreachableClause {} -> True; _ -> False }
+
+-- #### HAND-BACK ####
+
+handBackDeclarations :: [Text]
+handBackDeclarations =
+   [ "@Pod extern type N;"
+   , "extern type C;"
+   , "extern type G;"
+   , "type St = St { items : G, count : N };"
+   , "type Slot = Full G | Empty;"
+   , "extern fn tick (*C) -> *C;"
+   , "extern fn readN (*C) -> (N, *C);"
+   , "extern fn make (N) -> C;"
+   , "extern fn copyC (C) -> C;"
+   , "extern fn grow (*G) -> G;"
+   , "extern fn bump (N) -> N;"
+   ]
+
+-- | The program is rejected only for these hand-back problems, in order.
+assertHandBack :: [HandBackProblem] -> [Text] -> Assertion
+assertHandBack expected declarations = analyze (inModule (handBackDeclarations ++ declarations)) >>= \case
+   Right _     -> assertEqual "problems" expected []
+   Left errors -> do
+      assertEqual "problems" expected
+         [ problem | SEOwnershipError (SEHandBackBroken { problem }) <- errors ]
+      assertEqual "other errors" []
+         [ show error' | error' <- errors, not (isHandBackError error') ]
+
+isHandBackError :: SemError -> Bool
+isHandBackError = \case { SEOwnershipError (SEHandBackBroken {}) -> True; _ -> False }
+
+handBackTests :: Test
+handBackTests = TestList
+   [ named "the parameter itself" $ assertHandBack []
+      [ "fn f (*C) -> *C;", "fn f c = c;" ]
+
+   , named "a name bound to the parameter" $ assertHandBack []
+      [ "fn f (*C) -> *C;", "fn f c = let d = c in d;" ]
+
+   , named "a record update of the parameter" $ assertHandBack []
+      [ "fn f (*St) -> *St;", "fn f s = s { count = bump s.count };" ]
+
+   , named "a tuple refilled from the parts of the parameter" $ assertHandBack []
+      [ "fn f (*(G, G)) -> *(G, G);", "fn f (a, b) = (grow a, grow b);" ]
+
+   , named "a record refilled from the parts of the parameter" $ assertHandBack []
+      [ "fn f (*St) -> *St;", "fn f (St i c) = St (grow i) (bump c);" ]
+
+   , named "a call that hands the parameter back" $ assertHandBack []
+      [ "fn f (*C) -> *C;", "fn f c = tick c;" ]
+
+   , named "a chain of calls that hand it back" $ assertHandBack []
+      [ "fn f (*C) -> *C;", "fn f c = let d = tick c in tick d;" ]
+
+   , named "a call that returns the parameter among several results" $ assertHandBack []
+      [ "fn f (*C) -> (N, *C);", "fn f c = readN c;" ]
+
+   , named "the results of a call bound to names" $ assertHandBack []
+      [ "fn f (*C) -> (N, *C);", "fn f c = let (n, d) = readN c in (n, d);" ]
+
+   , named "every branch hands it back" $ assertHandBack []
+      [ "fn f (Bool, *C) -> *C;", "fn f b c = if b then tick c else c;" ]
+
+   , named "a recursive call hands it back" $ assertHandBack []
+      [ "fn f (Bool, *C) -> *C;", "fn f b c = if b then c else f True (tick c);" ]
+
+   , named "each result is paired with its own parameter" $ assertHandBack []
+      [ "fn f (*C, *C) -> (*C, *C);", "fn f a b = (a, b);" ]
+
+   , named "a new value instead of the parameter" $ assertHandBack [HandsBackFreshValue]
+      [ "fn f (*C, N) -> *C;", "fn f c n = make n;" ]
+
+   , named "a name bound to a new value" $ assertHandBack [HandsBackFreshValue]
+      [ "fn f (*C, N) -> *C;", "fn f c n = let d = make n in d;" ]
+
+   , named "a call that returns a new value" $ assertHandBack [HandsBackFreshValue]
+      [ "fn f (*C) -> *C;", "fn f c = copyC c;" ]
+
+   , named "a branch that returns a new value" $ assertHandBack [HandsBackFreshValue]
+      [ "fn f (Bool, *C, N) -> *C;", "fn f b c n = if b then c else make n;" ]
+
+   , named "the other parameter" $ assertHandBack [HandsBackOtherParameter, HandsBackOtherParameter]
+      [ "fn f (*C, *C) -> (*C, *C);", "fn f a b = (b, a);" ]
+
+   , named "a copy of the parameter" $ assertHandBack [HandsBackCopy]
+      [ "fn f (*N) -> (*N, N);", "fn f n = (n, n);" ]
+
+   , named "a type of several constructors is not refilled" $ assertHandBack [HandsBackFreshValue, HandsBackFreshValue]
+      [ "fn f (*Slot) -> *Slot;"
+      , "fn f (Full g) = Full (grow g);"
+      , "fn f Empty = Empty;" 
+      ]
+   
+   , named "a copy bound by a pattern" $ assertHandBack [HandsBackCopy]
+      [ "fn f (*N) -> (*N, N);"
+      , "fn f n = match n with m -> (m, n);"
+      ]
+
+   , named "the results of a call kept under one name" $ assertHandBack []
+      [ "fn f (*C) -> (N, *C);"
+      , "fn f c = let r = readN c in r;" 
+      ]
+
+   , named "one name for the results of a call that hands nothing back" $ assertHandBack [HandsBackFreshValue]
+      [ "extern fn peek (C) -> (N, C);"
+      , "fn f (*C) -> (N, *C);"
+      , "fn f c = let r = peek c in r;"
+      ]
+
+   , named "a generic call hands back the parameter of its declaration" $ assertHandBack []
+      [ "extern fn second (*a, *b) -> *b;"
+      , "fn f (*C, *C) -> *C;"
+      , "fn f x y = second y x;"
+      ]
+
+   , named "a generic call hands back another parameter" $ assertHandBack [HandsBackOtherParameter]
+      [ "extern fn second (*a, *b) -> *b;"
+      , "fn f (*C, *C) -> *C;"
+      , "fn f x y = second x y;"
+      ]
+
+   , named "a lambda that gives back its parameter" $ assertHandBack []
+      [ "extern fn run (fn(*C) -> *C, *C) -> *C;"
+      , "fn f (*C) -> *C;"
+      , "fn f c = run (.\\ *x -> x) c;"
+      ]
+
+   , named "a lambda that gives back its parameter through a call" $ assertHandBack []
+      [ "extern fn run (fn(*C) -> *C, *C) -> *C;"
+      , "fn f (*C) -> *C;"
+      , "fn f c = run (.\\ *x -> tick x) c;"
+      ]
+
+   , named "a lambda that returns a new value" $ assertHandBack [HandsBackFreshValue]
+      [ "extern fn run (fn(*C) -> *C, *C) -> *C;"
+      , "fn f (*C, N) -> *C;"
+      , "fn f c n = run (.\\ *x -> make n) c;"
+      ]
+
+   , named "a lambda that gives back the other parameter" $ assertHandBack [HandsBackOtherParameter, HandsBackOtherParameter]
+      [ "extern fn run (fn(*C, *C) -> (*C, *C), *C, *C) -> (*C, *C);"
+      , "fn f (*C, *C) -> (*C, *C);"
+      , "fn f a b = run (.\\ *x *y -> (y, x)) a b;"
+      ]
+
+   , named "a lambda that gives back its parameter is a plain result where a plain result is expected" $ assertHandBack []
+      [ "extern fn run (fn(*C) -> C, *C) -> C;"
+      , "fn f (*C) -> C;"
+      , "fn f c = run (.\\ *x -> x) c;"
+      ]
+
+   , named "the result of a lambda without an expected type" $ assertHandBack []
+      [ "fn f (*C) -> *C;"
+      , "fn f c = let g = .\\ *x -> x in g c;"
+      ]
+   ]

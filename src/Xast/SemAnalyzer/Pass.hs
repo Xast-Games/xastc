@@ -13,6 +13,7 @@ import Xast.Error.Types
 import Xast.SemAnalyzer.Declare (declareStmts)
 import Xast.SemAnalyzer.Desugar (desugarProgram)
 import Xast.SemAnalyzer.Imports (importAnalysis)
+import Xast.SemAnalyzer.HandBack (checkHandBack, declaredPairings)
 import Xast.SemAnalyzer.Liveness (analyzeLiveness)
 import Xast.SemAnalyzer.Monad
 import Xast.SemAnalyzer.OwnershipErrors (reportRejectedUses)
@@ -62,7 +63,7 @@ fullAnalysis reportWarnings saveFile programs packageOfModule target = do
    (programsDesugared, symTable6, warnings6) <- ExceptT $ pure $ runPhase env symTable5 (forM programsZonked desugarProgram)
    lift $ reportWarnings warnings6
 
-   (programsLivenessAnalyzed, symTable7, warnings7) <- ExceptT $ pure $ runPhase env symTable6 (forM programsDesugared analyzeLiveness >>= checkedUses)
+   (programsLivenessAnalyzed, symTable7, warnings7) <- ExceptT $ pure $ runPhase env symTable6 (forM programsDesugared analyzeLiveness >>= checkedUses >>= checkedHandBack)
 
    let warningsCount = sum $ map length [warnings1, warnings2, warnings3, warnings4, warnings5, warnings6]
 
@@ -124,6 +125,12 @@ collectCtorSpans symTable = M.fromList
 checkedUses :: [Program LivenessAnalyzed] -> SemAnalyzer [Program LivenessAnalyzed]
 checkedUses programs = do
    forM_ programs reportRejectedUses
+   pure programs
+
+checkedHandBack :: [Program LivenessAnalyzed] -> SemAnalyzer [Program LivenessAnalyzed]
+checkedHandBack programs = do
+   symTable <- get
+   forM_ programs (checkHandBack (collectCtorSpans symTable) (declaredPairings symTable))
    pure programs
 
 checkedOwnership :: [Program Parsed] -> SemAnalyzer [Program Parsed]

@@ -266,8 +266,11 @@ inferLambda imports expectedType location maybeResolution (Lambda args body) = d
    typedBody <- withVars argVars (inferType imports body)
 
    resolvedArgTypes <- mapM resolve argTypeVars
+   resolvedBodyType <- resolve (typeOf typedBody)
+   expectedMarks    <- expectedResultMarks expectedType
    let markedArgTypes = zipWith MarkedType marks resolvedArgTypes
-   let exprType = functionType markedArgTypes [readOnly (typeOf typedBody)]
+   let resultMarks    = fromMaybe (inferredResultMarks typedArgs typedBody) expectedMarks
+   let exprType = functionType markedArgTypes (resultSlotsOf resultMarks resolvedBodyType)
    pure $ ExpLambda (TypedInfo location exprType maybeResolution) (Lambda typedArgs typedBody)
 
 -- | The expected parameters, if there are as many as in the lambda.
@@ -279,6 +282,48 @@ expectedParametersOf count = \case
       pure $ case resolved of
          TyFn parameters _ | length parameters == count -> Just parameters
          _                                              -> Nothing
+
+-- | The marks of the results of the expected function type.
+expectedResultMarks :: Maybe Type -> SemAnalyzer (Maybe [Mark])
+expectedResultMarks = \case
+   Nothing       -> pure Nothing
+   Just expected -> do
+      resolved <- resolve expected
+      pure $ case resolved of
+         TyFn _ results -> Just (map (.mark) results)
+         _              -> Nothing
+
+-- | Without an expected type, a result is @*@ when the body gives back a @*@ parameter by its name.
+--   Anything else is described as a plain result, which is always valid.
+inferredResultMarks :: [LambdaParam Typed] -> Expr Typed -> [Mark]
+inferredResultMarks parameters body =
+   case map (markOfName (takenParameters parameters)) (resultParts body) of
+      marks | Take `elem` marks -> marks
+      _                         -> [Read]
+
+takenParameters :: [LambdaParam Typed] -> S.Set LocalId
+takenParameters parameters = S.fromList
+   [ localId
+   | LambdaParam { mark = Take, pat = PatVar { info = TypedInfo { res = Just (ResLocal localId) } } } <- parameters
+   ]
+
+markOfName :: S.Set LocalId -> Expr Typed -> Mark
+markOfName taken = \case
+   ExpVar { info = TypedInfo { res = Just (ResLocal localId) } } | localId `S.member` taken -> Take
+   _ -> Read
+
+-- | A tuple in the result position is a list of results.
+resultParts :: Expr a -> [Expr a]
+resultParts = \case
+   ExpTuple { elements } -> elements
+   other                 -> [other]
+
+-- | The result slots of a lambda: one per mark, split out of a tuple if there are several.
+resultSlotsOf :: [Mark] -> Type -> [MarkedType]
+resultSlotsOf marks bodyType = case (marks, bodyType) of
+   ([mark], _)                                          -> [MarkedType mark bodyType]
+   (_, TyTuple elements) | length elements == length marks -> zipWith MarkedType marks elements
+   _                                                    -> [readOnly bodyType]
 
 -- | An omitted @*@ is taken from the expected parameter; a written one stays.
 inheritMark :: Mark -> Mark -> Mark

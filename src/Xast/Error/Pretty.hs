@@ -433,6 +433,26 @@ instance PrintError OwnershipError where
 
       in printReportAt filename report
 
+   printError (SEHandBackBroken loc function resultType problem) =
+      let Location pos _ len = loc
+          filename = sourceName pos
+          marker = case problem of
+            HandsBackFreshValue     -> "This is not the parameter, and no call hands it back"
+            HandsBackOtherParameter -> "This is another parameter"
+            HandsBackCopy           -> "This is a copy: the parameter is used again later"
+          report = errReport
+            ( maybe "A lambda" (\name -> "Function " <> show (blue (show name))) function
+              <> " does not hand back its `*"
+              <> typename resultType <> "` parameter"
+            )
+            [(toPosition pos len filename, This marker)]
+            [ Hint ( "A `*" <> typename resultType <> "` result is the paired `*` parameter itself, "
+                     <> "a record update of it, a value refilled from its parts, or a call that hands it back. "
+                     <> "To return a new value, write the result as `" <> typename resultType <> "`" )
+            ]
+
+      in printReportAt filename report
+
 instance PrintError DefinitionError where
    printError :: DefinitionError -> IO ()
    printError (SEIntrinsicTypeOutsideStd loc kind) =

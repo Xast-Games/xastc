@@ -249,7 +249,20 @@ data OwnershipError
       , cause     :: NoMoveCause     -- ^ the later use, or a parameter that owns nothing
       , valueType :: Type
       }
+   | SEHandBackBroken
+      { location   :: Location      -- ^ the value in the result slot
+      , function   :: Maybe FunctionName  -- ^ Nothing for a lambda
+      , resultType :: Type          -- ^ the type of the @*@ result
+      , problem    :: HandBackProblem
+      }
    deriving Show
+
+-- | Why the value in a @*@ result slot is not the parameter it is paired with.
+data HandBackProblem
+   = HandsBackFreshValue        -- ^ a new value, or a call that does not hand the parameter back
+   | HandsBackOtherParameter    -- ^ another parameter than the paired one
+   | HandsBackCopy              -- ^ a copy: the parameter is used again later
+   deriving (Eq, Show)
 
 instance ToSemError OwnershipError where
    toSemError :: OwnershipError -> SemError

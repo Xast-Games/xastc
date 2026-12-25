@@ -59,6 +59,7 @@ library
         Xast.SemAnalyzer.Types,
         Xast.SemAnalyzer.Liveness,
         Xast.SemAnalyzer.OwnershipErrors,
+        Xast.SemAnalyzer.HandBack,
 
         Xast.Lowerer.Monad,
         Xast.Lowerer.Types,
