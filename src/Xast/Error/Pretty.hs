@@ -69,9 +69,9 @@ instance PrintError XastError where
          ("`" <> compiler <> "` rejected the generated C in " <> outputDirectory <> " (see its output above)")
          [ Hint "If flecs.h is missing, pass --flecs DIR or set XAST_FLECS" ]
 
-   printError (XastNotImplemented feature) =
+   printError (XastNotImplemented feature position) =
       printMessage
-         ("Not implemented yet: " <> feature)
+         ("Not implemented yet: " <> feature <> foldMap (\place -> " (at " <> sourcePosPretty place <> ")") position)
          [ Hint "This is a limit of xastc, not a mistake in the program" ]
 
    printError (XastPackageCycle packages) =

@@ -3,21 +3,24 @@ module Xast.Lowerer.Expr where
 
 import qualified Data.Map as M
 
-import Control.Monad (when, unless)
+import Control.Monad (when, unless, forM)
 import Control.Monad.State (gets)
 
 import Data.Maybe (isJust)
 
-import Text.Megaparsec (sourcePosPretty)
 
 import Xast.AST
 import {-# SOURCE #-} Xast.Lowerer.Match (lowerMatchTo)
 import Xast.Lowerer.Monad (Lowerer, freshKirName, freshKirLocalId)
 import Xast.Lowerer.Mono (monoType, mangleCtor, ctorResultTy, requestIntrinsic, requestFunction)
 import Xast.Lowerer.Types
-import Xast.Utils.Generic (todo__)
+import Xast.Utils.Generic (todoAt__, unreachableWith)
+import Xast.Utils.List (forFlat)
 
-lowerExpr :: M.Map LocalId KirValue -> Expr LivenessAnalyzed -> Lowerer ([KirInstruct], KirValue)
+lowerExpr 
+   :: M.Map LocalId KirValue 
+   -> Expr LivenessAnalyzed 
+   -> Lowerer ([KirInstruct], KirValue)
 lowerExpr env expr = case expr of
    ExpLit _ lit -> pure ([], KirConst (TagLit lit))
 
@@ -26,15 +29,35 @@ lowerExpr env expr = case expr of
       lowerConstruct resultType info ident []
 
    ExpTuple _ [single] -> lowerExpr env single
-   ExpTuple {} -> todo__ "tuples with more than one element are not supported by the lowerer yet"
+   ExpTuple info elements -> do
+      lowered   <- forM elements $ lowerExpr env
+      tupleType <- monoType info.ty
+      dst       <- freshKirName
+
+      let ctorName = case tupleType of
+            TyCon qualified -> qualified.name
+            _ -> unreachableWith "tuple mono-type is not TyCon"
+
+      let construct = KirConstruct
+            { ty   = tupleType
+            , ctor = ctorName
+            , args = map snd lowered
+            , dst  = dst
+            }
+
+      let instructions = forFlat lowered fst ++ [construct]
+
+      return (instructions, KirVar dst)
 
    ExpVar info _ ident ->
       case info.res of
          Just (ResLocal localId) ->
             case M.lookup localId env of
                Just value -> pure ([], value)
-               Nothing -> todo__ ("unbound local variable " ++ show ident ++ " in lowering")
-         _ -> todo__ ("only resolved local variable references are supported in the lowerer yet, got " ++ show ident)
+               Nothing -> unreachableWith ("unbound local variable " ++ show ident)
+         Just (ResFunction _)       -> functionAsValue info ident
+         Just (ResExternFunction _) -> functionAsValue info ident
+         _ -> unreachableWith ("variable " ++ show ident ++ " is not resolved to a value")
 
    ExpApp info _ _ -> do
       let (callee, args) = applicationSpine expr
@@ -46,7 +69,7 @@ lowerExpr env expr = case expr of
       (instrs, value) <- case callee of
          ExpCon calleeInfo _ ident -> lowerConstruct resultType calleeInfo ident argValues
          ExpVar calleeInfo _ ident -> lowerCall resultType calleeInfo ident argValues
-         _ -> todo__ "only direct function application is supported by the lowerer yet"
+         _ -> todoAt__ info.location.pos "calling anything but a named function"
       pure (argInstrs ++ instrs, value)
 
    ExpMatch info match -> do
@@ -60,24 +83,24 @@ lowerExpr env expr = case expr of
       (bodyInstrs, bodyVal) <- lowerExpr env' letIn.bindExpr
       pure (bindInstrs ++ bodyInstrs, bodyVal)
 
-   unsupportedExpr -> todo__ (unsupportedForm unsupportedExpr)
+   unsupportedExpr ->
+      todoAt__ (exprAnnotation unsupportedExpr).location.pos (unsupportedDescription unsupportedExpr)
 
--- | What the lowerer cannot handle yet, named for the user, with its place in the source.
-unsupportedForm :: Expr LivenessAnalyzed -> String
-unsupportedForm expr =
-   let Location place _ _ = (exprAnnotation expr).location
-   in unsupportedDescription expr ++ " cannot be lowered yet, at " ++ sourcePosPretty place
+-- | A function named where a value is expected, e.g. an argument of another function.
+functionAsValue :: LivenessAnalyzed -> Ident -> a
+functionAsValue info ident =
+   todoAt__ info.location.pos ("function `" ++ show ident ++ "` used as a value")
 
+-- | What the lowerer cannot handle yet, named for the user.
 unsupportedDescription :: Expr a -> String
 unsupportedDescription = \case
-   ExpIfThen {}       -> "`if`"
-   ExpList {}         -> "A list"
-   ExpLambda {}       -> "A lambda"
-   ExpRecConstruct {} -> "A record construction"
-   ExpRecUpdate {}    -> "A record update"
-   ExpVarGetter {}    -> "A field access"
-   ExpLit {}          -> "This literal"
-   _                  -> "This expression"
+   ExpIfThen {}       -> "lowering of `if`"
+   ExpList {}         -> "lowering of lists"
+   ExpLambda {}       -> "lowering of lambdas"
+   ExpRecConstruct {} -> "lowering of record construction"
+   ExpRecUpdate {}    -> "lowering of record update"
+   ExpVarGetter {}    -> "lowering of field access"
+   _                  -> "lowering of this kind of expression"
 
 -- | A constructor applied to all its fields.
 lowerConstruct
@@ -88,9 +111,9 @@ lowerConstruct
    -> Lowerer ([KirInstruct], KirValue)
 lowerConstruct builtType info name fields = do
    when (isFunctionType builtType) $
-      todo__ ("partially applied constructor `" ++ show name ++ "` is not supported by the lowerer yet")
+      todoAt__ info.location.pos ("partial application of constructor `" ++ show name ++ "`")
    unless (isJust info.res) $
-      todo__ ("unresolved constructor: " ++ show name)
+      unreachableWith ("unresolved constructor " ++ show name)
    dst <- freshKirName
    let construct = KirConstruct
          { ty   = builtType
@@ -111,7 +134,7 @@ lowerCall resultType info name args = do
    resultName <- freshKirName
    intrinsic <- lookupIntrinsic info.res
    callee <- case intrinsic of
-      Just decl -> intrinsicCallee decl info.ty resultType
+      Just decl -> intrinsicCallee decl info resultType
       Nothing   -> functionCallee info.res name info.ty
    let call = KirCall resultType callee args (Just resultName)
    pure ([call], KirVar resultName)
@@ -129,7 +152,7 @@ functionCallee resolution name calleeType = case resolution of
       Just module' ->
          let qualified = QualifiedIdent { moduleName = Just module', name = name }
          in requestFunction qualified calleeType
-      Nothing -> todo__ ("no module for function " ++ show name)
+      Nothing -> unreachableWith ("no module for function " ++ show name)
    _ -> pure (KirName name.inner)
 
 -- | The callee's @Intrinsic declaration, if it has one.
@@ -141,13 +164,13 @@ lookupIntrinsic = \case
 -- | The instance name for a fully applied intrinsic call.
 intrinsicCallee
    :: IntrinsicDecl
-   -> Type           -- ^ callee type here, e.g. @fn(Int, Int) -> Int@
+   -> LivenessAnalyzed  -- ^ of the callee; its type here is e.g. @fn(Int, Int) -> Int@
    -> Type           -- ^ monomorphic result type
    -> Lowerer KirName
-intrinsicCallee decl calleeType resultType = do
+intrinsicCallee decl info resultType = do
    when (isFunctionType resultType) $
-      todo__ ("partially applied intrinsic `" ++ show decl.name.name ++ "` is not supported by the lowerer yet")
-   requestIntrinsic decl calleeType
+      todoAt__ info.location.pos ("partial application of intrinsic `" ++ show decl.name.name ++ "`")
+   requestIntrinsic decl info.ty
 
 isFunctionType :: Type -> Bool
 isFunctionType (TyFn {}) = True
@@ -167,10 +190,10 @@ lowerLetBindings env (Let pat value : rest) = do
             Just (ResLocal localId) -> do
                (restInstrs, env') <- lowerLetBindings (M.insert localId val env) rest
                pure (valInstrs ++ restInstrs, env')
-            _ -> todo__ ("unresolved let binding " ++ show ident)
+            _ -> unreachableWith ("unresolved let binding " ++ show ident)
 
       PatWildcard _ -> do
          (restInstrs, env') <- lowerLetBindings env rest
          pure (valInstrs ++ restInstrs, env')
 
-      _ -> todo__ "only variable and wildcard patterns are supported in let bindings yet"
+      _ -> todoAt__ (patAnnotation pat).location.pos "destructuring patterns in `let`"

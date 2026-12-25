@@ -509,7 +509,8 @@ typeToCType :: Type -> CType
 typeToCType = \case
    TyTuple []            -> CVoid
    TyCon qualified       -> namedCType qualified.name.inner
-   other                 -> todo__ ("no C representation for type " ++ typename other)
+   TyFn {}               -> todo__ "function values"
+   other                 -> unreachableWith ("type " ++ typename other ++ " reached codegen")
 
 -- | C type of a named type. Extern types keep their bare name, while user types
 --   arrive monomorphized, already named with their module prefix.

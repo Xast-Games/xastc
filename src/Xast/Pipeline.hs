@@ -235,7 +235,7 @@ report what action = handle (notImplemented what) $ runExceptT action >>= \case
 
 -- | A feature that a stage does not support yet ends the command like any other error.
 notImplemented :: String -> NotImplemented -> IO ExitCode
-notImplemented what (NotImplemented feature) = reportFailure what [XastNotImplemented feature]
+notImplemented what (NotImplemented feature position) = reportFailure what [XastNotImplemented feature position]
 
 reportFailure :: String -> [XastError] -> IO ExitCode
 reportFailure what errors = do

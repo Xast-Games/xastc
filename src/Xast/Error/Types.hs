@@ -3,7 +3,7 @@ module Xast.Error.Types where
 import Data.Text (Text)
 import Data.Void (Void)
 
-import Text.Megaparsec (ParseErrorBundle)
+import Text.Megaparsec (ParseErrorBundle, SourcePos)
 
 import Toml (TomlDecodeError)
 
@@ -457,7 +457,8 @@ data XastError
       , declared :: Module    -- ^ the module the header names
       }
    | XastNotImplemented
-      { feature :: String  -- ^ what the compiler does not support yet, e.g. @tuples in the lowerer@
+      { feature  :: String           -- ^ what the compiler does not support yet, e.g. @tuple patterns@
+      , position :: Maybe SourcePos  -- ^ where the program asks for it, if known
       }
    | XastStdNotFound
       { directories :: [FilePath]  -- ^ where Std was looked for

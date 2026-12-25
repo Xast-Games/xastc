@@ -14,7 +14,7 @@ import Xast.Lowerer.Expr (lowerExpr)
 import Xast.Lowerer.Monad (Lowerer, freshKirName, freshKirLocalId)
 import Xast.Lowerer.Mono (monoType, mangleCtor, qualifiedCtor)
 import Xast.Lowerer.Types
-import Xast.Utils.Generic (todo__)
+import Xast.Utils.Generic (todoAt__, unreachableWith)
 
 patTy :: Pattern LivenessAnalyzed -> Type
 patTy = (.ty) . patAnnotation
@@ -61,9 +61,9 @@ rowPatterns :: Bool -> Int -> Pattern LivenessAnalyzed -> [Pattern LivenessAnaly
 rowPatterns tupled columnCount = \case
    PatTuple _ subPatterns | tupled, length subPatterns == columnCount -> subPatterns
    PatTuple _ [single] | columnCount == 1 -> [single]
-   PatTuple {} -> todo__ "tuple patterns are not supported by the lowerer yet"
+   PatTuple info _ -> todoAt__ info.location.pos "tuple patterns"
    other | columnCount == 1 -> [other]
-   _ -> todo__ "pattern does not match the scrutinee columns"
+   other -> todoAt__ (patAnnotation other).location.pos "one pattern for several scrutinees"
 
 toPat
    :: M.Map ConstructorId Int       -- ^ constructor id -> number of constructors of its type
@@ -74,7 +74,7 @@ toPat spans fieldNamesOfCtor = \case
    PatVar info ident ->
       case info.res of
          Just (ResLocal localId) -> PVar localId
-         _ -> todo__ ("unresolved variable pattern " ++ show ident ++ " in match arm")
+         _ -> unreachableWith ("unresolved variable pattern " ++ show ident)
 
    PatWildcard _ -> PWildCard
 
@@ -89,10 +89,11 @@ toPat spans fieldNamesOfCtor = \case
                 declaredFieldNames = M.findWithDefault [] (qualifiedCtor info.ty ident) fieldNamesOfCtor
                 constructor = Con (TagCtor (mangleCtor info.ty ident)) (length args) span' (map patTy args) declaredFieldNames
             in PCon constructor (map (toPat spans fieldNamesOfCtor) args)
-         _ -> todo__ ("unresolved constructor pattern " ++ show ident)
+         _ -> unreachableWith ("unresolved constructor pattern " ++ show ident)
 
    PatTuple _ [single] -> toPat spans fieldNamesOfCtor single
-   _ -> todo__ "only literal, variable, wildcard and constructor patterns are supported in match arms yet"
+   PatTuple info _ -> todoAt__ info.location.pos "tuple patterns"
+   PatList info _  -> todoAt__ info.location.pos "list patterns"
 
 data DTCtx = DTCtx
    { ctxEnv    :: M.Map LocalId KirValue
@@ -129,7 +130,7 @@ resolveOcc state occ = case M.lookup occ state.vals of
                }
          let fieldValue = KirVar dst
          pure (prefix ++ [instr], parentState { vals = M.insert occ fieldValue parentState.vals }, fieldValue)
-      _ -> todo__ ("occurrence has no known type: " ++ show occ)
+      _ -> unreachableWith ("occurrence has no known type: " ++ show occ)
 
 lowerTreeInto :: DTCtx -> OccState -> KirDest -> DecisionTree -> Lowerer [KirInstruct]
 lowerTreeInto context state dest = \case

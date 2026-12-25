@@ -13,15 +13,15 @@ import Xast.Lowerer.Match (lowerMatchTo, patTy)
 import Xast.Lowerer.Monad (Lowerer, freshKirLocalId)
 import Xast.Lowerer.Mono (monoType)
 import Xast.Lowerer.Types
-import Xast.Utils.Generic (todo__)
+import Xast.Utils.Generic (todoAt__, unreachableWith)
 
 lowerSystem :: Module -> SystemImpl LivenessAnalyzed -> Lowerer KirSystem
 lowerSystem module' impl = do
    when (isJust impl.with) $
-      todo__ "`with` entities are not supported yet"
+      todoAt__ impl.location.pos "`with` entities in systems"
 
    when (length impl.entities /= 1) $
-      todo__ "0 or 2+ entities are not supported yet"
+      todoAt__ impl.location.pos "systems over no entity or over several entities"
 
    let EntityPattern rawBindings = head impl.entities
    let mkBinding bindingId (EntPatBinding pattern' access) =
@@ -42,11 +42,11 @@ lowerSystem module' impl = do
 
    (target, targetTy) <- case [(bindingId, binding.bindType) | (bindingId, binding) <- indexedBindings, binding.bindAccess == AccessWrite] of
       [pair] -> pure pair
-      _      -> todo__ "a system must write exactly one binding for now"
+      _      -> todoAt__ impl.location.pos "systems that do not write exactly one binding"
 
    bodyInstrs <- case impl.body of
       ExpMatch _ match -> lowerMatchTo env targetTy (DestBinding target) match
-      _ -> todo__ "only a top-level `match` system body is supported yet"
+      _ -> todoAt__ impl.location.pos "system bodies other than a `match`"
 
    let name = KirName (namespacedName module' impl.name)
    let bindings = map snd indexedBindings
@@ -58,18 +58,18 @@ lowerFunction :: KirName -> FuncImpl LivenessAnalyzed -> Lowerer KirFunction
 lowerFunction name impl = do
    match <- case impl.body of
       ExpMatch _ matchExpr -> pure matchExpr
-      _ -> todo__ "only a top-level `match` function body is supported yet"
+      _ -> unreachableWith "a function body is not a `match`"
 
    paramExprs <- case match.baseExpr of
       ExpTuple _ elements -> pure elements
-      _ -> todo__ "function bodies must match on their argument tuple"
+      _ -> unreachableWith "a function body does not match on its argument tuple"
 
    paramInfos <- forM paramExprs $ \case
       ExpVar info _ ident ->
          case info.res of
             Just (ResLocal localId) -> pure (localId, ident, info.ty)
-            _ -> todo__ ("unresolved function parameter " ++ show ident)
-      _ -> todo__ "function parameters must be plain variables"
+            _ -> unreachableWith ("unresolved function parameter " ++ show ident)
+      _ -> unreachableWith "a function parameter is not a plain variable"
 
    let env = M.fromList [(localId, KirVar (KirName ident.inner)) | (localId, ident, _) <- paramInfos]
    retTy <- monoType (exprAnnotation impl.body).ty
