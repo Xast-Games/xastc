@@ -1,4 +1,5 @@
 {-# LANGUAGE LambdaCase #-}
+{-# LANGUAGE OverloadedStrings #-}
 module Xast.Lowerer.Expr where
 
 import qualified Data.Map as M
@@ -61,16 +62,20 @@ lowerExpr env expr = case expr of
 
    ExpApp info _ _ -> do
       let (callee, args) = applicationSpine expr
-      lowered <- mapM (lowerExpr env) args
-      let argInstrs = concatMap fst lowered
-      let argValues = map snd lowered
-      resultType <- monoType info.ty
+      shortCircuit <- shortCircuitOf callee
+      case (shortCircuit, args) of
+         (Just kind, [left, right]) -> lowerShortCircuit env info kind left right
+         _ -> do
+            lowered <- mapM (lowerExpr env) args
+            let argInstrs = concatMap fst lowered
+            let argValues = map snd lowered
+            resultType <- monoType info.ty
 
-      (instrs, value) <- case callee of
-         ExpCon calleeInfo _ ident -> lowerConstruct resultType calleeInfo ident argValues
-         ExpVar calleeInfo _ ident -> lowerCall resultType calleeInfo ident argValues
-         _ -> todoAt__ info.location.pos "calling anything but a named function"
-      pure (argInstrs ++ instrs, value)
+            (instrs, value) <- case callee of
+               ExpCon calleeInfo _ ident -> lowerConstruct resultType calleeInfo ident argValues
+               ExpVar calleeInfo _ ident -> lowerCall resultType calleeInfo ident argValues
+               _ -> todoAt__ info.location.pos "calling anything but a named function"
+            pure (argInstrs ++ instrs, value)
 
    ExpMatch info match -> do
       resultType <- monoType info.ty
@@ -85,8 +90,106 @@ lowerExpr env expr = case expr of
 
    ExpVarGetter info tuple (GetTupleField index) -> lowerTupleElement env info tuple index
 
+   ExpIfThen info ite -> do
+      condition  <- lowerExpr env ite.ifExpr
+      whenTrue   <- lowerExpr env ite.thenExpr
+      whenFalse  <- lowerExpr env ite.elseExpr
+      resultType <- monoType info.ty
+      lowerChoice ite.ifExpr.info.ty resultType condition whenTrue whenFalse
+
    unsupportedExpr ->
       todoAt__ (exprAnnotation unsupportedExpr).location.pos (unsupportedDescription unsupportedExpr)
+
+-- | An operator of two @Bool@ values whose second operand is evaluated only when needed.
+data ShortCircuit
+   = ShortCircuitAnd  -- ^ @a && b@, the same as @if a then b else False@
+   | ShortCircuitOr   -- ^ @a || b@, the same as @if a then True else b@
+
+-- | Which short-circuit operator a called function is, if it is one.
+shortCircuitOf :: Expr LivenessAnalyzed -> Lowerer (Maybe ShortCircuit)
+shortCircuitOf callee = case callee of
+   ExpVar info _ _ -> do
+      intrinsic <- lookupIntrinsic info.res
+      pure $ case intrinsic of
+         Just decl -> shortCircuitNamed decl.name.name
+         Nothing   -> Nothing
+   _ -> pure Nothing
+
+shortCircuitNamed :: Ident -> Maybe ShortCircuit
+shortCircuitNamed name = case name.inner of
+   "opAnd" -> Just ShortCircuitAnd
+   "opOr"  -> Just ShortCircuitOr
+   _       -> Nothing
+
+-- | @a && b@ and @a || b@: the right operand is lowered into one branch only.
+lowerShortCircuit
+   :: M.Map LocalId KirValue
+   -> LivenessAnalyzed               -- ^ of the operator application
+   -> ShortCircuit
+   -> Expr LivenessAnalyzed          -- ^ the left operand
+   -> Expr LivenessAnalyzed          -- ^ the right operand
+   -> Lowerer ([KirInstruct], KirValue)
+lowerShortCircuit env info kind left right = do
+   condition  <- lowerExpr env left
+   rightSide  <- lowerExpr env right
+   resultType <- monoType info.ty
+   let conditionType = (exprAnnotation left).ty
+   let trueValue  = boolConstant conditionType (Ident "True")
+   let falseValue = boolConstant conditionType (Ident "False")
+   case kind of
+      ShortCircuitAnd -> lowerChoice conditionType resultType condition rightSide falseValue
+      ShortCircuitOr  -> lowerChoice conditionType resultType condition trueValue rightSide
+
+lowerChoice
+   :: Type                         -- ^ the type of the condition, @Bool@
+   -> Type                         -- ^ the monomorphic type of the result
+   -> ([KirInstruct], KirValue)    -- ^ the condition
+   -> ([KirInstruct], KirValue)    -- ^ the branch for @True@
+   -> ([KirInstruct], KirValue)    -- ^ the branch for @False@
+   -> Lowerer ([KirInstruct], KirValue)
+lowerChoice boolType resType (ifInstr, ifVal) (thenInstr, thenVal) (elseInstr, elseVal) = do
+   let true  = boolTag boolType (Ident "True")
+   let false = boolTag boolType (Ident "False")
+   
+   dst <- freshKirLocalId
+   let match = KirMatch
+         { ty         = resType
+         , scrutinee  = ifVal
+         , arms       =
+            [ KirMatchArm
+               { tag = true
+               , branch = KirBranch
+                  { instructs = thenInstr
+                  , value = thenVal
+                  }
+               }
+            , KirMatchArm
+               { tag = false
+               , branch = KirBranch
+                  { instructs = elseInstr
+                  , value = elseVal
+                  }
+               }
+            ]
+         , fallback   = Nothing
+         , dest       = DestLocal dst
+         , exhaustive = True
+         }
+
+   let instructions = ifInstr ++ [match]
+
+   return (instructions, KirLocalRef dst)
+
+-- | The tag of @True@ or @False@, from the type of the condition.
+boolTag
+   :: Type   -- ^ the type of the condition, @Bool@
+   -> Ident  -- ^ @True@ or @False@
+   -> KirTag
+boolTag conditionType name = TagCtor (mangleCtor conditionType name)
+
+-- | The value @True@ or @False@, which needs no instructions.
+boolConstant :: Type -> Ident -> ([KirInstruct], KirValue)
+boolConstant conditionType name = ([], KirConst (boolTag conditionType name))
 
 -- | An element of a tuple, e.g. @pair.0@.
 lowerTupleElement

@@ -73,13 +73,13 @@ xastc dump STAGE [DIR]       print one stage: parsed, desugared, kira or c  (-m 
     - [x] `match`
     - [x] `let` with variable and wildcard patterns
     - [x] `let` with constructor and tuple patterns
-    - [ ] `if`
+    - [x] `if`
     - [x] Tuples with several elements: values, patterns in `match`, `let` and parameters, `t.0`
     - [ ] Lists
     - [ ] Records: construction, update and field access
     - [ ] Lambdas and partial application
     - [ ] Partial application desugared into lambdas (P19)
-    - [ ] `&&` and `||` with short-circuit (`docs/semantics.md`)
+    - [x] `&&` and `||` with short-circuit (`docs/semantics.md`)
   - [ ] Lowering of definitions
     - [x] Functions whose body is a `match`
     - [x] Systems with one entity and one written component

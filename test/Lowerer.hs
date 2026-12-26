@@ -19,6 +19,7 @@ import qualified SemAnalyzer as Analyzer
 tests :: Test
 tests = TestList
    [ TestLabel "Tuples" tupleTests
+   , TestLabel "Conditions" conditionTests
    , TestLabel "Tuples with zero-sized elements" zeroSizedElementTests
    ]
 
@@ -118,6 +119,50 @@ tupleTests = TestList
          "T_mixed" InstructionCounts { constructs = 0, fields = 0, matches = 0 }
    ]
 
+conditionTests :: Test
+conditionTests = TestList
+   [ named "an if is one match on the condition" $ assertCounts
+         [ "fn pick (Bool, Int, Int) -> Int;"
+         , "fn pick c a b = if c then a else b;"
+         ]
+         "T_pick" InstructionCounts { constructs = 0, fields = 0, matches = 1 }
+
+   , named "the branches of an if are lowered inside the match" $ assertTopLevelCalls
+         [ "fn choose (Bool, Int) -> Bool;"
+         , "fn choose c a = if c then opEq a 0 else opEq a 1;"
+         ]
+         "T_choose" 0
+
+   , named "the right operand of && is lowered inside the match" $ do
+         assertCounts shortCircuitDeclarations "T_both"
+            InstructionCounts { constructs = 0, fields = 0, matches = 1 }
+         assertTopLevelCalls shortCircuitDeclarations "T_both" 1
+
+   , named "the right operand of || is lowered inside the match" $ do
+         assertCounts shortCircuitDeclarations "T_either"
+            InstructionCounts { constructs = 0, fields = 0, matches = 1 }
+         assertTopLevelCalls shortCircuitDeclarations "T_either" 1
+
+   , named "an operator that is not a short-circuit one stays a call" $ assertCounts
+         [ "fn same (Int, Int) -> Bool;"
+         , "fn same a b = opEq a b;"
+         ]
+         "T_same" InstructionCounts { constructs = 0, fields = 0, matches = 0 }
+   ]
+
+-- | Both operators, each with a call in the right operand.
+shortCircuitDeclarations :: [Text]
+shortCircuitDeclarations =
+   [ "@Intrinsic"
+   , "extern fn opAnd (Bool, Bool) -> Bool;"
+   , "@Intrinsic"
+   , "extern fn opOr (Bool, Bool) -> Bool;"
+   , "fn both (Int, Int) -> Bool;"
+   , "fn both a b = opEq a 0 && opEq 10 b;"
+   , "fn either (Int, Int) -> Bool;"
+   , "fn either a b = opEq a 0 || opEq 10 b;"
+   ]
+
 -- | Tuples after the erasure: the lowering and the erasure agree on the names of their fields.
 zeroSizedElementTests :: Test
 zeroSizedElementTests = TestList
@@ -188,9 +233,25 @@ assertCounts
    -> InstructionCounts
    -> Assertion
 assertCounts declarations name expected = do
+   function <- lowerFunction declarations name
+   assertEqual "instructions" expected (countInstructions function.body.instructs)
+
+-- | The named function has this many calls outside of the branches of its matches.
+assertTopLevelCalls
+   :: [Text]   -- ^ declarations of module @T@
+   -> Text     -- ^ the function, e.g. @T_both@
+   -> Int
+   -> Assertion
+assertTopLevelCalls declarations name expected = do
+   function <- lowerFunction declarations name
+   let calls = [callee | KirCall { callee } <- function.body.instructs]
+   assertEqual "calls outside of branches" expected (length calls)
+
+lowerFunction :: [Text] -> Text -> IO KirFunction
+lowerFunction declarations name = do
    functions <- lowerFunctions declarations
    case filter (\function -> function.name.text == name) functions of
-      [function] -> assertEqual "instructions" expected (countInstructions function.body.instructs)
+      [function] -> pure function
       found      -> assertFailure
          ("expected one function " <> T.unpack name <> ", found " <> show (map (.name.text) found))
 

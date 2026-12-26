@@ -11,7 +11,7 @@ Marks: **[decided]** is agreed, **[open]** needs a decision. Nothing here depend
 - **Only the chosen branch is evaluated.** This holds for `if` and for `match`.
 - **`&&` and `||` short-circuit.** `a && b` means `if a then b else False`, and `a || b` means `if a then True else b`, so `x /= 0 && 10 / x > 1` is safe. They are declared as functions in `Std.Ops`, but the compiler gives them this meaning, since the arguments of a function are all evaluated first.
 
-The order is a rule of the language and not an accident of the target. Lowering already writes it out as a list of instructions (`lowering.md`); short-circuit operators are not lowered that way yet.
+The order is a rule of the language and not an accident of the target. Lowering writes it out as a list of instructions (`lowering.md`); `&&` and `||` are lowered as a `match` on the left operand, and the right operand is evaluated inside one of its branches only.
 
 ## 2. Failure [decided]
 
