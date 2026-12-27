@@ -1,56 +1,13 @@
 module Main exports *
 
-extern type Int;
-extern type Byte;
-extern type Long;
-extern fn opAdd(a, a) -> a;
-extern fn opNeg(a) -> a;
-
--- @Mode(Strict)
--- system Increment #(Long) -> Long;
--- system Increment other = other + 1L;
-
--- @Mode(Strict)
--- system Clamp0To100 #(Int) -> Int;
--- system Clamp0To100 100   = 0;
--- system Clamp0To100 other = other + 1;
-
-type Tuple = Tuple Bool Int;
-
-type Record = Record {
-    int: Int,
-    bool: Bool,
+@Pod 
+type Pos = Pos { 
+    x : Int, 
+    y : Int,
 };
 
-fn s (Record) -> Record; 
-fn s x = x;
+fn moveX (Pos) -> Pos;
+fn moveX p = p { x = 3 };
 
-fn gg (Tuple) -> Tuple; 
-fn gg x = x;
-
-@Tag
-type Unit = Unit;
-
-fn g (Unit) -> Unit;
-fn g x = x;
-
-fn f (Bool) -> Bool;
-fn f x = x;
-
---fn f () -> (Bool, Int);
---fn f = 
-    --let id = .\x -> x,
-    --let a  = id True,
-    --let b  = id 12
-    --in (a, b);
-
---fn double (Int) -> Int;
---fn double x =
-  --  let y = True,
-   -- let d = x + x,
-    --let d2 = d + 0
-   -- in d2;
-
---fn inverse (Bool) -> Bool;
---fn inverse True = False;
---fn inverse False = True;
+fn moveX' (*Pos) -> *Pos;
+fn moveX' p = p { x = 3 };

@@ -20,6 +20,7 @@ tests = TestList
    [ TestLabel "Tuples" tupleTests
    , TestLabel "Conditions" conditionTests
    , TestLabel "Fields" fieldTests
+   , TestLabel "Records" recordTests
    , TestLabel "Tuples with zero-sized elements" zeroSizedElementTests
    ]
 
@@ -173,6 +174,78 @@ fieldTests = TestList
          ]
          "T_open" InstructionCounts { constructs = 0, fields = 1, matches = 0 }
    ]
+
+recordTests :: Test
+recordTests = TestList
+   [ named "a record is built with its fields in declared order" $ do
+         build <- lowerFunction (recordPos ++ ["fn build (Int) -> Pos;", "fn build n = Pos { y = n, x = 1 };"]) "T_build"
+         assertEqual "the first argument is the constant of x" [True] (firstArgumentIsConstant build)
+
+   , named "an update of a name that is still needed builds a new record" $ do
+         let declarations = recordPos ++ ["fn moveX (Pos) -> Pos;", "fn moveX p = p { x = 3 };"]
+         assertCounts declarations "T_moveX" InstructionCounts { constructs = 1, fields = 1, matches = 0 }
+         moveX <- lowerFunction declarations "T_moveX"
+         assertEqual "fields written" [] (writtenFieldNames moveX)
+
+   , named "an update of a name at its last use writes in place" $ do
+         let declarations = recordPos ++ ["fn moveX (*Pos) -> *Pos;", "fn moveX p = p { x = 3 };"]
+         assertCounts declarations "T_moveX" InstructionCounts { constructs = 0, fields = 0, matches = 0 }
+         moveX <- lowerFunction declarations "T_moveX"
+         assertEqual "fields written" ["x"] (writtenFieldNames moveX)
+
+   , named "an update in place reads every field before it writes one" $ do
+         swap <- lowerFunction (recordPos ++ ["fn swap (*Pos) -> *Pos;", "fn swap p = p { x = p.y, y = p.x };"]) "T_swap"
+         assertEqual "fields written" ["x", "y"] (writtenFieldNames swap)
+         assertBool "a field is read after a write" (readsBeforeWrites swap)
+
+   , named "an update of a fresh value writes in place" $ do
+         fresh <- lowerFunction (recordPos ++ ["fn fresh (Int) -> Pos;", "fn fresh n = (Pos { x = 1, y = n }) { x = 3 };"]) "T_fresh"
+         assertEqual "constructions" 1 (length (constructArguments fresh))
+         assertEqual "fields written" ["x"] (writtenFieldNames fresh)
+
+   , named "an update of an owned name used later builds a new record" $ do
+         keep <- lowerFunction (recordPos ++ ["fn keep (*Pos) -> (Pos, Pos);", "fn keep p = let q = p { x = 3 } in (q, p);"]) "T_keep"
+         assertEqual "fields written" [] (writtenFieldNames keep)
+
+   , named "an update of a generic record writes in its instance" $ do
+         let declarations =
+               [ "type Box a = Box { item : a };"
+               , "fn refill (*Box Int) -> *Box Int;"
+               , "fn refill b = b { item = 1 };"
+               ]
+         refill <- lowerFunction declarations "T_refill"
+         assertEqual "fields written" ["item"] (writtenFieldNames refill)
+   ]
+
+-- | A copyable record of two fields.
+recordPos :: [Text]
+recordPos = ["@Pod type Pos = Pos { x : Int, y : Int };"]
+
+-- | For every construction: whether its first argument is a constant.
+firstArgumentIsConstant :: KirFunction -> [Bool]
+firstArgumentIsConstant function =
+   [ isConstant args | KirConstruct { args } <- function.body.instructs ]
+
+isConstant :: [KirValue] -> Bool
+isConstant = \case
+   KirConst _ : _ -> True
+   _              -> False
+
+-- | The names of the fields the function overwrites in place.
+writtenFieldNames :: KirFunction -> [Text]
+writtenFieldNames function =
+   [ fieldName.inner | KirStore { dest = DestField { fieldName } } <- function.body.instructs ]
+
+-- | No field is read after the first field is written.
+readsBeforeWrites :: KirFunction -> Bool
+readsBeforeWrites function =
+   let afterFirstWrite = dropWhile (not . isFieldWrite) function.body.instructs
+   in not (any isField afterFirstWrite)
+
+isFieldWrite :: KirInstruct -> Bool
+isFieldWrite = \case
+   KirStore { dest = DestField {} } -> True
+   _                                -> False
 
 -- | Both operators, each with a call in the right operand.
 shortCircuitDeclarations :: [Text]

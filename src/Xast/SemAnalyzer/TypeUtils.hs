@@ -7,7 +7,7 @@ import qualified Data.Map as M
 import qualified Data.Text as T
 
 import Control.Applicative ((<|>))
-import Control.Monad (forM_, unless, when)
+import Control.Monad (when)
 import Control.Monad.Writer (listen, censor)
 
 import Data.Foldable (foldl')

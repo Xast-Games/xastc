@@ -270,6 +270,11 @@ newtype KirBindingId = KirBindingId { inner :: Int }
 data KirDest
    = DestBinding KirBindingId -- *_bN
    | DestLocal KirLocalId     -- tM
+   | DestField
+      { target    :: KirValue
+      , ctor      :: CtorName
+      , fieldName :: FieldName
+      }
    deriving Show
 
 data KirBinding = KirBinding

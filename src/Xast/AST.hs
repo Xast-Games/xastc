@@ -471,6 +471,23 @@ exprAnnotation = \case
    ExpRecUpdate a _     -> a
    ExpVarGetter a _ _   -> a
 
+-- | The expression with its own annotation replaced, the inner ones kept.
+withExprAnnotation :: a -> Expr a -> Expr a
+withExprAnnotation new = \case
+   ExpVar _ bind name          -> ExpVar new bind name
+   ExpCon _ bind ctor          -> ExpCon new bind ctor
+   ExpTuple _ elements         -> ExpTuple new elements
+   ExpList _ elements          -> ExpList new elements
+   ExpLit _ literal            -> ExpLit new literal
+   ExpLambda _ lambda          -> ExpLambda new lambda
+   ExpApp _ callee operand     -> ExpApp new callee operand
+   ExpLetIn _ letIn            -> ExpLetIn new letIn
+   ExpMatch _ match            -> ExpMatch new match
+   ExpIfThen _ ifThenElse      -> ExpIfThen new ifThenElse
+   ExpRecConstruct _ construct -> ExpRecConstruct new construct
+   ExpRecUpdate _ update       -> ExpRecUpdate new update
+   ExpVarGetter _ base getter  -> ExpVarGetter new base getter
+
 exprLoc :: Expr Parsed -> Location
 exprLoc = (.location) . exprAnnotation
 

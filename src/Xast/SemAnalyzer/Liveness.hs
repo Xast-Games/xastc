@@ -554,8 +554,26 @@ analyzeRestOf
    -> Walk (Needed, Expr LivenessAnalyzed)
 analyzeRestOf replaced neededAfter base = case placeOf base of
    Just _  -> analyzePath (Handed Stored) replaced neededAfter base
-   Nothing -> analyzeExpr (Handed Stored) neededAfter base
+   Nothing -> do
+      (needed, base') <- analyzeExpr (Handed Stored) neededAfter base
+      let freshToMoved = if isFresh base then markMoved base' else base'
 
+      return (needed, freshToMoved)
+
+isFresh :: Expr a -> Bool
+isFresh = \case
+   ExpApp {}          -> True
+   ExpCon {}          -> True
+   ExpTuple {}        -> True
+   ExpRecConstruct {} -> True
+   ExpRecUpdate {}    -> True
+   _                  -> False
+
+markMoved :: Expr LivenessAnalyzed -> Expr LivenessAnalyzed
+markMoved expr =
+   let moved = expr.info { decision = Just Move }
+   in withExprAnnotation moved expr
+   
 -- | For each name bound to a lambda: what the lambda captures, through other lambdas too.
 lambdaBindings
    :: M.Map VarName (S.Set VarName)  -- ^ the lambdas bound outside

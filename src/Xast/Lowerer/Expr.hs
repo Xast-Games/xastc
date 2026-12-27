@@ -12,14 +12,16 @@ import Data.Maybe (isJust)
 import Xast.AST
 import {-# SOURCE #-} Xast.Lowerer.Match (lowerMatchTo, patTy)
 import Xast.Lowerer.Monad (Lowerer, freshKirName, freshKirLocalId)
-import Xast.Lowerer.Mono (monoType, splitApp, mangleCtor, qualifiedCtor, ctorResultTy, requestIntrinsic, requestFunction, tupleCtor)
+import Xast.Lowerer.Mono (monoType, splitApp, mangleCtor, qualifiedCtor, ctorResultTy, requestIntrinsic, requestFunction, tupleCtor, instanceFields)
 import Xast.Lowerer.Types
 import Xast.Utils.Generic (todoAt__, unreachableWith)
-import Xast.Utils.List (forFlat)
+import qualified Xast.Utils.List as L
 
-lowerExpr 
-   :: M.Map LocalId KirValue 
-   -> Expr LivenessAnalyzed 
+type LocalEnv = M.Map LocalId KirValue
+
+lowerExpr
+   :: LocalEnv
+   -> Expr LivenessAnalyzed
    -> Lowerer ([KirInstruct], KirValue)
 lowerExpr env expr = case expr of
    ExpLit _ lit -> pure ([], KirConst (TagLit lit))
@@ -45,7 +47,7 @@ lowerExpr env expr = case expr of
             , dst  = dst
             }
 
-      let instructions = forFlat lowered fst ++ [construct]
+      let instructions = L.forFlat lowered fst ++ [construct]
 
       return (instructions, KirVar dst)
 
@@ -83,7 +85,7 @@ lowerExpr env expr = case expr of
       return (instrs, KirLocalRef result)
 
    ExpLetIn _ letIn -> do
-      (bindInstrs, env') <- lowerLetBindings env letIn.bindings
+      (bindInstrs, env')    <- lowerLetBindings env letIn.bindings
       (bodyInstrs, bodyVal) <- lowerExpr env' letIn.bindExpr
       return (bindInstrs ++ bodyInstrs, bodyVal)
 
@@ -97,8 +99,137 @@ lowerExpr env expr = case expr of
       resultType <- monoType info.ty
       lowerChoice ite.ifExpr.info.ty resultType condition whenTrue whenFalse
 
+   ExpRecConstruct info construct -> lowerRecordConstruct env info construct
+   ExpRecUpdate info update -> lowerRecordUpdate env info update
+
    unsupportedExpr ->
       todoAt__ (exprAnnotation unsupportedExpr).location.pos (unsupportedDescription unsupportedExpr)
+
+lowerRecordUpdate
+   :: LocalEnv
+   -> LivenessAnalyzed
+   -> RecUpdate LivenessAnalyzed
+   -> Lowerer ([KirInstruct], KirValue)
+lowerRecordUpdate env info update =
+   case (exprAnnotation update.base).decision of
+      Just Move -> lowerUpdateInPlace env info update
+      _         -> lowerUpdateByCopy  env info update
+
+lowerUpdateByCopy
+   :: LocalEnv
+   -> LivenessAnalyzed
+   -> RecUpdate LivenessAnalyzed
+   -> Lowerer ([KirInstruct], KirValue)
+lowerUpdateByCopy env info update = do
+   (baseInstrs, baseValue) <- lowerExpr env update.base
+   
+   -- Lowered assignments
+   assigned <- forM update.assigns $ \assign -> do
+      (instructions, value) <- lowerExpr env assign.value
+      return (assign.name.node, instructions, value)
+
+   -- Declared fields
+   recordType <- monoType info.ty
+   fields     <- instanceFields info.ty
+   let ctorName = ctorOfType info.ty
+
+   -- In declared order with type
+   let newValues = [(name, value) | (name, _, value) <- assigned]
+   lowered <- forM fields $ \(name, fieldType) ->
+      case lookup name newValues of
+         Just value -> pure ([], value)
+         Nothing    -> readFieldTyped fieldType baseValue ctorName name
+
+   -- Constructed
+   dst <- freshKirName
+   let constructed = KirConstruct
+         { ty   = recordType
+         , ctor = ctorName
+         , args = map snd lowered
+         , dst  = dst
+         } 
+
+   let valueInstrs = L.forFlat assigned $ 
+         \(_, instrs, _) -> instrs
+   let readInstrs = L.forFlat lowered fst
+   let instructions = baseInstrs ++ valueInstrs ++ readInstrs ++ [constructed]
+
+   return (instructions, KirVar dst)
+
+lowerUpdateInPlace
+   :: LocalEnv
+   -> LivenessAnalyzed
+   -> RecUpdate LivenessAnalyzed
+   -> Lowerer ([KirInstruct], KirValue)
+lowerUpdateInPlace env info update = do
+   (baseInstrs, baseValue) <- lowerExpr env update.base
+   
+   -- Lowered assignments
+   assigned <- forM update.assigns $ \assign -> do
+      (instructions, value) <- lowerExpr env assign.value
+      return (assign.name.node, instructions, value)
+
+   -- Declared fields
+   fields <- instanceFields info.ty
+   let ctorName = ctorOfType info.ty
+
+   let writeInstrs =
+         L.forEach assigned $ \(name, _, value) -> case lookup name fields of
+            Just fieldType -> KirStore
+               { value = value
+               , ty    = fieldType
+               , dest  = DestField
+                  { target    = baseValue
+                  , ctor      = ctorName
+                  , fieldName = name
+                  }
+               }
+            Nothing -> unreachableWith ("an update of a field the record does not have: " ++ show name)
+
+   let valueInstrs = L.forFlat assigned $ 
+         \(_, instrs, _) -> instrs
+   let instructions = baseInstrs ++ valueInstrs ++ writeInstrs
+
+   return (instructions, baseValue)
+
+
+lowerRecordConstruct
+   :: LocalEnv
+   -> LivenessAnalyzed
+   -> RecConstruct LivenessAnalyzed
+   -> Lowerer ([KirInstruct], KirValue)
+lowerRecordConstruct env info construct = do
+   lowered <- forM construct.assigns $ \assign -> do
+      (instructions, value) <- lowerExpr env assign.value
+      return (assign.name.node, instructions, value)
+
+   ctorFieldNames <- gets (.ctorFieldNames)
+   let recordCtor = qualifiedCtor info.ty construct.con
+   let declaredNames = M.findWithDefault [] recordCtor ctorFieldNames
+   let givenOrdered = [(name, value) | (name, _, value) <- lowered]
+
+   builtType <- monoType info.ty
+   dst       <- freshKirName
+
+   let constructed = KirConstruct
+         { ty   = builtType
+         , ctor = mangleCtor info.ty construct.con
+         , args = inDeclaredOrder declaredNames givenOrdered
+         , dst  = dst
+         }
+
+   let fieldInstructions = L.forFlat lowered $ \(_, instrs, _) -> instrs
+
+   return (fieldInstructions ++ [constructed], KirVar dst)
+
+inDeclaredOrder
+   :: [FieldName]
+   -> [(FieldName, KirValue)]
+   -> [KirValue]
+inDeclaredOrder declaredNames given =
+   L.forEach declaredNames $ \name -> case lookup name given of
+      Just value -> value
+      Nothing    -> unreachableWith ("a record is built without its field " ++ show name)
 
 -- | An operator of two @Bool@ values whose second operand is evaluated only when needed.
 data ShortCircuit
@@ -123,7 +254,7 @@ shortCircuitNamed name = case name.inner of
 
 -- | @a && b@ and @a || b@: the right operand is lowered into one branch only.
 lowerShortCircuit
-   :: M.Map LocalId KirValue
+   :: LocalEnv
    -> LivenessAnalyzed               -- ^ of the operator application
    -> ShortCircuit
    -> Expr LivenessAnalyzed          -- ^ the left operand
@@ -150,7 +281,7 @@ lowerChoice
 lowerChoice boolType resType (ifInstr, ifVal) (thenInstr, thenVal) (elseInstr, elseVal) = do
    let true  = boolTag boolType (Ident "True")
    let false = boolTag boolType (Ident "False")
-   
+
    dst <- freshKirLocalId
    let match = KirMatch
          { ty         = resType
@@ -192,7 +323,7 @@ boolConstant :: Type -> Ident -> ([KirInstruct], KirValue)
 boolConstant conditionType name = ([], KirConst (boolTag conditionType name))
 
 lowerRecordField
-   :: M.Map LocalId KirValue
+   :: LocalEnv
    -> LivenessAnalyzed               -- ^ of the access
    -> Expr LivenessAnalyzed          -- ^ the record
    -> FieldName                      -- ^ the field name of the record
@@ -220,6 +351,24 @@ readFieldOf info (baseInstructions, baseValue) ctorName fieldName = do
          }
    return (baseInstructions ++ [readInstruction], KirVar dst)
 
+-- | Reads one field of a lowered value, the field's type given.
+readFieldTyped
+   :: Type     -- ^ the monomorphic type of the field
+   -> KirValue -- ^ the value whose field is read
+   -> CtorName -- ^ the constructor the field belongs to
+   -> FieldName
+   -> Lowerer ([KirInstruct], KirValue)
+readFieldTyped fieldType source ctorName fieldName = do
+   dst <- freshKirName
+   let readInstruction = KirField
+         { ty        = fieldType
+         , src       = source
+         , ctor      = ctorName
+         , fieldName = fieldName
+         , dst       = dst
+         }
+   return ([readInstruction], KirVar dst)
+
 -- | The constructor of a type with one constructor, which is named like the type.
 ctorOfType :: Type -> CtorName
 ctorOfType valueType = case splitApp valueType of
@@ -228,7 +377,7 @@ ctorOfType valueType = case splitApp valueType of
 
 -- | An element of a tuple, e.g. @pair.0@.
 lowerTupleElement
-   :: M.Map LocalId KirValue
+   :: LocalEnv
    -> LivenessAnalyzed               -- ^ of the access
    -> Expr LivenessAnalyzed          -- ^ the tuple
    -> Int                            -- ^ the index of the element
@@ -343,9 +492,9 @@ isFunctionType (TyFn {}) = True
 isFunctionType _         = False
 
 lowerLetBindings
-   :: M.Map LocalId KirValue
+   :: LocalEnv
    -> [Let LivenessAnalyzed]
-   -> Lowerer ([KirInstruct], M.Map LocalId KirValue)
+   -> Lowerer ([KirInstruct], LocalEnv)
 lowerLetBindings env [] = pure ([], env)
 lowerLetBindings env (Let pat value : rest) = do
    (valInstrs, val) <- lowerExpr env value
@@ -358,10 +507,10 @@ lowerLetBindings env (Let pat value : rest) = do
 
 -- | Binds the names of an undoubted pattern to the parts of the value it takes apart.
 bindPatternTo
-   :: M.Map LocalId KirValue
-   -> KirValue                    -- ^ the value the pattern takes apart
+   :: LocalEnv
+   -> KirValue -- ^ the value the pattern takes apart
    -> Pattern LivenessAnalyzed
-   -> Lowerer ([KirInstruct], M.Map LocalId KirValue)
+   -> Lowerer ([KirInstruct], LocalEnv)
 bindPatternTo env val = \case
    PatVar info ident ->
       case info.res of
@@ -378,10 +527,10 @@ bindPatternTo env val = \case
 
 -- | A tuple pattern takes apart the fields of the tuple
 bindTuple
-   :: M.Map LocalId KirValue
+   :: LocalEnv
    -> KirValue                       -- ^ the tuple
    -> [Pattern LivenessAnalyzed]     -- ^ one pattern per element
-   -> Lowerer ([KirInstruct], M.Map LocalId KirValue)
+   -> Lowerer ([KirInstruct], LocalEnv)
 bindTuple env val subPatterns =
    let elementTypes = map patTy subPatterns
        ctorName = tupleCtor elementTypes
@@ -390,12 +539,12 @@ bindTuple env val subPatterns =
 
 -- | A constructor pattern takes apart the fields of its constructor.
 bindConstructor
-   :: M.Map LocalId KirValue
+   :: LocalEnv
    -> KirValue                       -- ^ the value of the constructor
    -> LivenessAnalyzed               -- ^ of the pattern
    -> CtorName
    -> [Pattern LivenessAnalyzed]     -- ^ one pattern per field
-   -> Lowerer ([KirInstruct], M.Map LocalId KirValue)
+   -> Lowerer ([KirInstruct], LocalEnv)
 bindConstructor env val info ctorName subPatterns = do
    fieldNamesOfCtor <- gets (.ctorFieldNames)
    let declaredName = qualifiedCtor info.ty ctorName
@@ -405,12 +554,12 @@ bindConstructor env val info ctorName subPatterns = do
 
 -- | Gives every field of a value to the pattern for it.
 bindFields
-   :: M.Map LocalId KirValue
+   :: LocalEnv
    -> KirValue                       -- ^ the value whose fields are taken
    -> CtorName                       -- ^ the constructor the fields belong to
    -> [FieldName]                    -- ^ their names, in order
    -> [Pattern LivenessAnalyzed]     -- ^ one pattern per field
-   -> Lowerer ([KirInstruct], M.Map LocalId KirValue)
+   -> Lowerer ([KirInstruct], LocalEnv)
 bindFields env val ctorName fieldNames subPatterns =
    foldM (bindField val ctorName) ([], env) (zip fieldNames subPatterns)
 
@@ -419,9 +568,9 @@ bindFields env val ctorName fieldNames subPatterns =
 bindField
    :: KirValue                                      -- ^ the value whose field is taken
    -> CtorName
-   -> ([KirInstruct], M.Map LocalId KirValue)       -- ^ what is bound so far
+   -> ([KirInstruct], LocalEnv)       -- ^ what is bound so far
    -> (FieldName, Pattern LivenessAnalyzed)
-   -> Lowerer ([KirInstruct], M.Map LocalId KirValue)
+   -> Lowerer ([KirInstruct], LocalEnv)
 bindField _ _ bound (_, PatWildcard _) = pure bound
 bindField val ctorName (instructions, env) (fieldName, subPattern) = do
    fieldType <- monoType (patTy subPattern)

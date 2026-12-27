@@ -367,7 +367,8 @@ markVarErased env name = env { erasedVars = S.insert name env.erasedVars }
 markDestErased :: ErasureEnv -> KirDest -> ErasureEnv
 markDestErased env = \case
    DestLocal localId -> env { erasedLocals = S.insert localId env.erasedLocals }
-   DestBinding _     -> env
+   DestBinding {}    -> env
+   DestField {}      -> env
 
 -- | Constructors of zero-sized types, e.g. @X@ of @type X = X@.
 zeroSizedCtors :: [KirTypeDef] -> S.Set KirName -> S.Set CtorName

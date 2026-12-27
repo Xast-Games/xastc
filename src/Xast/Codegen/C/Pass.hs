@@ -12,7 +12,7 @@ import qualified Xast.Utils.List as L
 
 import Control.Monad (forM)
 import Control.Monad.Identity (Identity(runIdentity))
-import Control.Monad.Reader (MonadReader(ask))
+import Control.Monad.Reader (MonadReader(ask), asks)
 
 import Data.Graph (stronglyConnComp, flattenSCCs)
 import Data.Maybe (fromMaybe, isJust, mapMaybe, maybeToList, listToMaybe)
@@ -283,19 +283,25 @@ codegenInstruct = \case
                pure [CDeclStmt (typeToCType retType) resultName (Just invocation)]
             Nothing ->
                pure [CExprStmt invocation]
+
    KirAssign bindingId value ->
       pure [CExprStmt (CAssign (CVar (bindingName bindingId)) (valueToExpr value))]
-   KirStore storedType dest value -> pure $ case dest of
-      DestLocal localId -> [CDeclStmt (typeToCType storedType) (localName localId) (Just (valueToExpr value))]
-      DestBinding _ -> [assignToDest dest value]
+   
+   KirStore storedType dest value -> case dest of
+      DestLocal localId -> pure [CDeclStmt (typeToCType storedType) (localName localId) (Just (valueToExpr value))]
+      DestBinding {}    -> assignToDest dest value
+      DestField {}      -> assignToDest dest value
+   
    KirConstruct { ty = builtType, ctor = ctor, args = fields, dst = KirName resultName } -> do
       env <- ask
       let value = constructExpr env.types builtType ctor (map valueToExpr fields)
       return [CDeclStmt (typeToCType builtType) resultName (Just value)]
+   
    KirField { ty = fieldType, src = source, ctor = ctor, fieldName = fieldName, dst = KirName resultName } -> do
       env <- ask
       let access = fieldAccess env.types (valueToExpr source) ctor fieldName
       return [CDeclStmt (typeToCType fieldType) resultName (Just access)]
+   
    KirMatch { ty = matchType, scrutinee = scrutinee, arms = arms, fallback = fallback, dest = dest, exhaustive = exhaustive } -> do
       env <- ask
       let scrutineeExpr = matchedTag env.types arms (valueToExpr scrutinee)
@@ -435,7 +441,8 @@ codegenMatch matchType scrutinee arms fallback dest exhaustive = do
 
       declStmt = case dest of
          _ | isUnitType matchType -> []
-         DestBinding _     -> []
+         DestBinding {}    -> []
+         DestField {}      -> []
          DestLocal localId -> [CDeclStmt (typeToCType matchType) (localName localId) Nothing]
 
       switchableTag (TagLit (LitInt _))  = True
@@ -450,40 +457,49 @@ codegenMatch matchType scrutinee arms fallback dest exhaustive = do
 
       codegenSwitch = do
          cases <- forM arms $ \(KirMatchArm { tag = tag, branch = branch }) -> do
-            caseStmts <- codegenInstructs branch.instructs
-            return (tagToExpr tag, caseStmts ++ assignDest branch.value)
+            caseStmts <- codegenBranch branch
+            return (tagToExpr tag, caseStmts)
          defaultBranch <- case fallback of
-            Just branch -> do
-               defStmts <- codegenInstructs branch.instructs
-               return (CDefaultStmts (defStmts ++ assignDest branch.value))
-            Nothing -> pure CDefaultUnreachable
+            Just branch -> CDefaultStmts <$> codegenBranch branch
+            Nothing     -> pure CDefaultUnreachable
          return [CSwitch scrutExpr cases defaultBranch]
 
       goIf :: [KirMatchArm] -> CCodegen (Maybe [CStmt])
       goIf [] = traverse codegenBranch fallback
       goIf (KirMatchArm { tag = tag, branch = branch } : rest) = do
-         armStmts <- codegenInstructs branch.instructs
+         armStmts <- codegenBranch branch
          elseStmt <- goIf rest
          return $ Just
             [ CIf
                (CBinary Eq scrutExpr (tagToExpr tag))
-               (armStmts ++ assignDest branch.value)
+               armStmts
                elseStmt
             ]
 
+      -- the instructions of a branch, then its value written to the destination
       codegenBranch branch = do
-         defStmts <- codegenInstructs branch.instructs
-         return (defStmts ++ assignDest branch.value)
+         defStmts    <- codegenInstructs branch.instructs
+         resultStmts <- assignDest branch.value
+         return (defStmts ++ resultStmts)
 
       -- a match with an erased result has nothing to assign
       assignDest branchValue
-         | isUnitType matchType = []
-         | otherwise            = [assignToDest dest branchValue]
+         | isUnitType matchType = pure []
+         | otherwise            = assignToDest dest branchValue
 
-assignToDest :: KirDest -> KirValue -> CStmt
-assignToDest dest value = case dest of
-   DestBinding bindingId -> CExprStmt (CAssign (CUnary Deref (CVar (bindingName bindingId))) (valueToExpr value))
-   DestLocal localId     -> CExprStmt (CAssign (CVar (localName localId)) (valueToExpr value))
+-- | Writes a value to its destination, e.g. @*_b0 = v@ or @p.x = v@.
+assignToDest :: KirDest -> KirValue -> CCodegen [CStmt]
+assignToDest dest value = do
+   types <- asks (.types)
+   let place = destPlace types dest
+   return [CExprStmt (CAssign place (valueToExpr value))]
+
+-- | The left side of an assignment to a destination.
+destPlace :: [KirTypeDef] -> KirDest -> CExpr
+destPlace types = \case
+   DestBinding bindingId           -> valueToExpr (KirBindingRef bindingId)
+   DestLocal localId               -> valueToExpr (KirLocalRef localId)
+   DestField target ctor fieldName -> fieldAccess types (valueToExpr target) ctor fieldName
 
 localName :: KirLocalId -> Text
 localName (KirLocalId index) = "_l" <> T.pack (show index)

@@ -16,7 +16,7 @@ import Text.Read (readMaybe)
 import Xast.AST
 import Xast.Lowerer.Monad (Lowerer)
 import Xast.Lowerer.Types
-import Xast.Utils.Generic ((|>))
+import Xast.Utils.Generic (unreachableWith, (|>))
 
 splitApp :: Type -> (Type, [Type])
 splitApp = go []
@@ -264,6 +264,27 @@ buildUserTypeDef instance' = do
       , ctors = ctors 
       , mods = template.modifiers
       }
+
+-- | The fields of a type with one constructor, with monomorphic types.
+instanceFields
+   :: Type  -- ^ the type as annotated, e.g. @Box Int@, not its monomorphic name
+   -> Lowerer [(FieldName, Type)]
+instanceFields valueType = case splitApp valueType of
+   (TyCon typeName, typeArgs) -> do
+      template <- gets (M.lookup typeName . (.typeTmpls)) >>= \case
+         Just found -> pure found
+         Nothing    -> unreachableWith ("no template for type " ++ show typeName)
+
+      ctor <- case template.ctors of
+         [single] -> pure single
+         _        -> unreachableWith ("fields of a type without exactly one constructor: " ++ show typeName)
+
+      let substitution = M.fromList (zip template.generics typeArgs)
+      forM (payloadFields ctor.payload) $ \(fieldName, fieldType) -> do
+         monoFieldType <- monoType (subst substitution fieldType)
+         return (fieldName, monoFieldType)
+
+   _ -> unreachableWith ("fields of a type with no constructor: " ++ show valueType)
 
 -- | Name of a constructor once its type has been instantiated: the name of that
 --   type instance followed by the constructor's own name (@A Int@, @B@ -> @Main_A_Int_B@),
