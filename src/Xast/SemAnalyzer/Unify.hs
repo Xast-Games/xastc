@@ -67,7 +67,7 @@ generalize ty = do
    vars <- asks (.vars)
    envFree <- fmap S.unions . forM (M.elems vars) $ \varInfo -> do
       varType <- resolve varInfo.ty
-      pure (freeTyVars varType S.\\ S.fromList varInfo.quantified)
+      return (freeTyVars varType S.\\ S.fromList varInfo.quantified)
 
    -- Constrained variables stay monomorphic: each needs one concrete type.
    constrained <- gets (M.keysSet . (.tyVarConstraints))
@@ -113,14 +113,14 @@ freshLocalScope :: [(Ident, Location)] -> SemAnalyzer (M.Map Ident (LocalId, Loc
 freshLocalScope bindings = do
    scopeEntries <- forM bindings $ \(name, location) -> do
       localId <- freshLocalId
-      pure (name, (localId, location))
+      return (name, (localId, location))
 
    return $ M.fromList scopeEntries
 
 resolve :: Type -> SemAnalyzer Type
 resolve t = do
    substitution <- gets (.tySubst)
-   pure (go substitution t)
+   return (go substitution t)
    where
       go substitution (TyVar varId) = maybe (TyVar varId) (go substitution) (M.lookup varId substitution)
       go substitution (TyApp func arg) = TyApp (go substitution func) (go substitution arg)
@@ -240,7 +240,7 @@ reportAmbiguousConstraints = do
 isUnresolvedVar :: Int -> SemAnalyzer Bool
 isUnresolvedVar varId = do
    resolved <- resolve (TyVar varId)
-   pure (resolved == TyVar varId)
+   return (resolved == TyVar varId)
 
 occursCheckType :: Int -> Type -> SemAnalyzer Bool
 occursCheckType varId t = do
@@ -285,7 +285,7 @@ instantiate location signature = do
    let instantiateType type' = type'
          |> substGnr substitution
          |> substIntrinsic intrinsicSubstitution
-   pure $ functionType (map (mapMarked instantiateType) signature.params) (map (mapMarked instantiateType) signature.results)
+   return $ functionType (map (mapMarked instantiateType) signature.params) (map (mapMarked instantiateType) signature.results)
 
 collectIntrinsics :: Type -> S.Set TyIntrinsic
 collectIntrinsics = \case

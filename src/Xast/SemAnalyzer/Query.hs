@@ -52,7 +52,7 @@ lookupThrough module' ident = do
    modules <- gets (.modules)
    declared <- lookupInModule module' ident
    exported <- lookupExported module' ident
-   pure (seenThrough modules module' ident <$> (declared <|> exported))
+   return (seenThrough modules module' ident <$> (declared <|> exported))
 
 -- | A symbol as other modules see it: a type exported without its
 --   same-named constructor, e.g. @Vec@, cannot be used as that constructor.
@@ -154,36 +154,36 @@ asType _ = Nothing
 lookupCurrentConstructor :: Ident -> SemAnalyzer (Maybe SymbolInfo)
 lookupCurrentConstructor ident = do
    symbol <- lookupCurrentModule ident
-   pure (symbol >>= asConstructor)
+   return (symbol >>= asConstructor)
 
 lookupUnqualifiedConstructor :: [Located ImportDef] -> Ident -> SemAnalyzer (Maybe SymbolInfo)
 lookupUnqualifiedConstructor imports ident = do
    symbol <- lookupUnqualifiedSymbol imports ident
-   pure (symbol >>= asConstructor)
+   return (symbol >>= asConstructor)
 
 lookupQualifiedConstructor :: [Located ImportDef] -> Ident -> Ident -> SemAnalyzer (Maybe SymbolInfo)
 lookupQualifiedConstructor imports alias ident = do
    symbol <- lookupQualifiedSymbol imports alias ident
-   pure (symbol >>= asConstructor)
+   return (symbol >>= asConstructor)
 
 lookupCurrentConType :: Ident -> SemAnalyzer (Maybe SymbolInfo)
 lookupCurrentConType ident = do
    symbol <- lookupCurrentModule ident
-   pure $ case symbol >>= asType of
+   return $ case symbol >>= asType of
       Just typeSymbol@(SymbolType _ (TypeSig ctors _ _ _)) | S.member ident ctors -> Just typeSymbol
       _ -> Nothing
 
 lookupUnqualifiedConType :: [Located ImportDef] -> Ident -> SemAnalyzer (Maybe SymbolInfo)
 lookupUnqualifiedConType imports ident = do
    symbol <- lookupUnqualifiedSymbol imports ident
-   pure $ case symbol >>= asType of
+   return $ case symbol >>= asType of
       Just typeSymbol@(SymbolType _ (TypeSig ctors _ _ _)) | S.member ident ctors -> Just typeSymbol
       _ -> Nothing
 
 lookupQualifiedConType :: [Located ImportDef] -> Ident -> Ident -> SemAnalyzer (Maybe SymbolInfo)
 lookupQualifiedConType imports alias ident = do
    symbol <- lookupQualifiedSymbol imports alias ident
-   pure $ case symbol >>= asType of
+   return $ case symbol >>= asType of
       Just typeSymbol@(SymbolType _ (TypeSig ctors _ _ _)) | S.member ident ctors -> Just typeSymbol
       _ -> Nothing
 
@@ -197,12 +197,12 @@ isTypeSymbol = \case
 lookupCurrentTypeName :: Ident -> SemAnalyzer (Maybe SymbolInfo)
 lookupCurrentTypeName ident = do
    symbol <- lookupCurrentModule ident
-   pure (symbol >>= \candidate -> if isTypeSymbol candidate then Just candidate else Nothing)
+   return (symbol >>= \candidate -> if isTypeSymbol candidate then Just candidate else Nothing)
 
 lookupUnqualifiedTypeName :: [Located ImportDef] -> Ident -> SemAnalyzer (Maybe SymbolInfo)
 lookupUnqualifiedTypeName imports ident = do
    symbol <- lookupUnqualifiedSymbol imports ident
-   pure (symbol >>= \candidate -> if isTypeSymbol candidate then Just candidate else Nothing)
+   return (symbol >>= \candidate -> if isTypeSymbol candidate then Just candidate else Nothing)
 
 -- | The module that declares the type visible under this name: the current
 --   module first, then the unqualified imports. Re-exports resolve to the
@@ -216,14 +216,14 @@ findTypeModule imports name = do
          |> filter (\importDef -> importBringsIn modules importDef name)
          |> map (\importDef -> declaringModuleThrough modules importDef.importModule name)
    let candidates = currentModule : importedModules
-   pure (find (\module' -> declaresType modules module' name) candidates)
+   return (find (\module' -> declaresType modules module' name) candidates)
 
 -- | Any module that declares a type with this name. Used for builtin types such
 --   as the type of an integer literal, which may be used without being imported.
 findAnyTypeModule :: TypeName -> SemAnalyzer (Maybe Module)
 findAnyTypeModule name = do
    modules <- gets (.modules)
-   pure $ M.keys modules
+   return $ M.keys modules
       |> find (\module' -> declaresType modules module' name)
 
 -- | Whether an unqualified import makes this name visible without a module alias.
@@ -245,7 +245,7 @@ declaresType modules module' name =
 lookupCurrentFunction :: Ident -> SemAnalyzer (Maybe FuncSig)
 lookupCurrentFunction ident = do
    symbol <- lookupCurrentModule ident
-   pure $ case symbol of
+   return $ case symbol of
       Just (SymbolFn _ _ signature)       -> Just signature
       Just (SymbolExternFn _ _ signature) -> Just signature
       _                                   -> Nothing
@@ -253,7 +253,7 @@ lookupCurrentFunction ident = do
 lookupUnqualifiedFunction :: [Located ImportDef] -> Ident -> SemAnalyzer (Maybe FuncSig)
 lookupUnqualifiedFunction imports ident = do
    symbol <- lookupUnqualifiedSymbol imports ident
-   pure $ case symbol of
+   return $ case symbol of
       Just (SymbolFn _ _ signature)       -> Just signature
       Just (SymbolExternFn _ _ signature) -> Just signature
       _                                   -> Nothing
@@ -261,7 +261,7 @@ lookupUnqualifiedFunction imports ident = do
 lookupQualifiedFunction :: [Located ImportDef] -> Ident -> Ident -> SemAnalyzer (Maybe FuncSig)
 lookupQualifiedFunction imports alias ident = do
    symbol <- lookupQualifiedSymbol imports alias ident
-   pure $ case symbol of
+   return $ case symbol of
       Just (SymbolFn _ _ signature)       -> Just signature
       Just (SymbolExternFn _ _ signature) -> Just signature
       _                                   -> Nothing
@@ -269,6 +269,6 @@ lookupQualifiedFunction imports alias ident = do
 lookupCurrentSystem :: Ident -> SemAnalyzer (Maybe SystemSig)
 lookupCurrentSystem ident = do
    symbol <- lookupCurrentModule ident
-   pure $ case symbol of
+   return $ case symbol of
       Just (SymbolSystem _ signature) -> Just signature
       _ -> Nothing

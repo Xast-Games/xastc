@@ -124,7 +124,7 @@ checkRows location columnTypes rows = do
          [] -> pure True
          witnesses -> do
             errSem (SENonExhaustiveMatch location (map renderVector witnesses))
-            pure False
+            return False
 
 -- #### Reachability ####
 
@@ -187,7 +187,7 @@ anyInvalid columnTypes rows = do
    let patternTypes = L.forFlat (concat rows) $ \pattern' ->
          pattern' |> toList |> map (.ty)
    resolvedTypes <- mapM resolve (columnTypes ++ patternTypes)
-   pure (any containsInvalid resolvedTypes)
+   return (any containsInvalid resolvedTypes)
 
 containsInvalid :: Type -> Bool
 containsInvalid = \case
@@ -243,7 +243,7 @@ uncovered (columnType : restTypes) rows = do
       -- no constructor is named, or there are too many values to name
       _ -> do
          others <- uncovered restTypes (defaultRows rows)
-         pure (prependEach [AnyValue] others)
+         return (prependEach [AnyValue] others)
 
 -- | The uncovered values when the first column's heads do not cover it on their own.
 uncoveredIncomplete
@@ -259,7 +259,7 @@ uncoveredIncomplete restTypes rows heads unnamed = do
       pure []
    else do
       byHeads <- splitByHeads restTypes rows heads
-      pure (byHeads ++ prependEach unnamed others)
+      return (byHeads ++ prependEach unnamed others)
 
 -- | Every constructor of a signature is at the head of some row.
 allNamed :: [Shape] -> [(Shape, Int)] -> Bool
@@ -300,8 +300,8 @@ splitByHeads restTypes rows heads = do
    missingByHead <- forM heads $ \(shape, fieldTypes) -> do
       let arity = length fieldTypes
       missing <- uncovered (fieldTypes ++ restTypes) (specialize shape arity rows)
-      pure (map (rebuild shape arity) missing)
-   pure (concat missingByHead)
+      return (map (rebuild shape arity) missing)
+   return (concat missingByHead)
 
 -- | The rows that match a value built by @shape@, with its fields as new columns.
 specialize :: Shape -> Int -> [[Space]] -> [[Space]]
@@ -341,8 +341,8 @@ userTypeSignature qualified = lookupDeclaringModule qualified >>= \case
    Just symbol | Just typeSignature <- typeSignatureOf symbol -> do
       ctors <- forM (S.toList typeSignature.ctors) $ \ctorName -> do
          arity <- ctorArity qualified ctorName
-         pure (ShapeCtor ctorName, arity)
-      pure $ if typeSignature.nonExhaustive then Open ctors else Closed ctors
+         return (ShapeCtor ctorName, arity)
+      return $ if typeSignature.nonExhaustive then Open ctors else Closed ctors
    _ -> pure Unbounded
 
 typeSignatureOf :: SymbolInfo -> Maybe TypeSig

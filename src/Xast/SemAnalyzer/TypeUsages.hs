@@ -23,7 +23,7 @@ resolveTypeUsages (Program moduleDef imports stmts source) = do
    modify $ \symTable -> symTable { currentModule = moduleDef.name }
    qualifiedStmts <- forM stmts (qualifyStmt imports)
    refreshSignatures qualifiedStmts
-   pure (Program moduleDef imports qualifiedStmts source)
+   return (Program moduleDef imports qualifiedStmts source)
 
 qualifyStmt :: [Located ImportDef] -> Stmt Parsed -> SemAnalyzer (Stmt Parsed)
 qualifyStmt imports stmt =
@@ -31,24 +31,24 @@ qualifyStmt imports stmt =
    in case stmt of
       StmtTypeDef (TypeDef location modifiers name generics ctors) -> do
          qualifiedCtors <- forM ctors (qualifyCtor imports)
-         pure $ StmtTypeDef (TypeDef location modifiers name generics qualifiedCtors)
+         return $ StmtTypeDef (TypeDef location modifiers name generics qualifiedCtors)
 
       StmtFunc (FnDef (FuncDef location modifiers name args results)) -> do
          qualifiedArgs <- forM args (qualifyMarked imports)
          qualifiedResults <- forM results (qualifyMarked imports)
-         pure $ StmtFunc (FnDef (FuncDef location modifiers name qualifiedArgs qualifiedResults))
+         return $ StmtFunc (FnDef (FuncDef location modifiers name qualifiedArgs qualifiedResults))
 
       StmtExtern (ExtFunc (ExternFunc location modifiers name args results)) -> do
          qualifiedArgs <- forM args (qualifyMarked imports)
          qualifiedResults <- forM results (qualifyMarked imports)
-         pure $ StmtExtern (ExtFunc (ExternFunc location modifiers name qualifiedArgs qualifiedResults))
+         return $ StmtExtern (ExtFunc (ExternFunc location modifiers name qualifiedArgs qualifiedResults))
 
       StmtSystem (SysDef (SystemDef location modifiers name entities retType with)) -> do
          qualifiedEntities <- forM entities $ \(QueriedEntity entityTypes) ->
             QueriedEntity <$> forM entityTypes qualify
          qualifiedRetType <- qualify retType
          qualifiedWith <- forM with (mapM (qualifyWithType imports))
-         pure $ StmtSystem (SysDef (SystemDef location modifiers name qualifiedEntities qualifiedRetType qualifiedWith))
+         return $ StmtSystem (SysDef (SystemDef location modifiers name qualifiedEntities qualifiedRetType qualifiedWith))
 
       other -> pure other
 
@@ -56,7 +56,7 @@ qualifyStmt imports stmt =
 qualifyMarked :: [Located ImportDef] -> Located MarkedType -> SemAnalyzer (Located MarkedType)
 qualifyMarked imports (Located location marked) = do
    qualified <- qualifyLocated imports (Located location marked.ty)
-   pure (Located location (MarkedType marked.mark qualified.node))
+   return (Located location (MarkedType marked.mark qualified.node))
 
 qualifyCtor :: [Located ImportDef] -> Ctor -> SemAnalyzer Ctor
 qualifyCtor imports (Ctor location name payload) = do
@@ -64,7 +64,7 @@ qualifyCtor imports (Ctor location name payload) = do
       PUnit -> pure PUnit
       PTuple types -> PTuple <$> forM types (qualifyLocated imports)
       PRecord fields -> PRecord <$> forM fields (qualifyField imports)
-   pure (Ctor location name qualifiedPayload)
+   return (Ctor location name qualifiedPayload)
 
 qualifyField :: [Located ImportDef] -> Field -> SemAnalyzer Field
 qualifyField imports (Field name fieldType) =
@@ -80,7 +80,7 @@ qualifyLocated :: [Located ImportDef] -> Located Type -> SemAnalyzer (Located Ty
 qualifyLocated imports (Located location writtenType) = do
    let reportUnknown name = errSem (SEUndefinedType location name)
    qualifiedType <- qualifyType imports reportUnknown writtenType
-   pure (Located location qualifiedType)
+   return (Located location qualifiedType)
 
 -- | Fills in the declaring module of every named type in a type.
 qualifyType

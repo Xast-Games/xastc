@@ -157,7 +157,7 @@ desugarSys group = do
 freshParam :: SemAnalyzer (LocalId, Ident)
 freshParam = do
    localId@(LocalId idNumber) <- freshLocalId
-   pure (localId, Ident ("p_" <> T.pack (show idNumber)))
+   return (localId, Ident ("p_" <> T.pack (show idNumber)))
 
 isNotImpl :: Stmt a -> Bool
 isNotImpl (StmtFunc (FnImpl _)) = False

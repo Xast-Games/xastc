@@ -64,7 +64,7 @@ declareStmt = \case
    StmtSystem (SysDef systemDef@(SystemDef _ _ ident _ _ _)) ->
       declareSystem ident systemDef
 
-   _ -> return ()
+   _ -> pure ()
 
 -- | Builds the error reported when a name is declared twice.
 type MakeRedeclarationError = Ident -> Location -> Location -> RedeclarationError
@@ -180,7 +180,7 @@ checkIntrinsicDefinition extern =
 isStdModule :: Module -> SemAnalyzer Bool
 isStdModule moduleName = do
    packages <- asks (.modulePackages)
-   pure (M.lookup moduleName packages == Just stdPackageName)
+   return (M.lookup moduleName packages == Just stdPackageName)
 
 -- | Outside Std, a declaration may not use @number@ or @concatenative@.
 checkNoIntrinsicTypes :: Stmt Parsed -> SemAnalyzer ()

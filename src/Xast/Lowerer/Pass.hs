@@ -23,7 +23,7 @@ lowerPrograms analysis =
          -- functions before types: function instances request types
          drainFunctions
          drainTypes
-         pure kira
+         return kira
        ((irs, typeDefs), finalState) = runIdentity $
          runLowerer (newLowerState analysis) lowered
        withInstances = map (addInstances finalState.loweredInsts) irs

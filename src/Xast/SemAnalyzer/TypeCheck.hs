@@ -49,7 +49,7 @@ typeCheckStmt imports (StmtFunc (FnImpl (FuncImpl implLocation functionName patt
    -- 4) compare types
    compareTypes implLocation retType (typeOf typedExpression)
 
-   pure $ StmtFunc (FnImpl (FuncImpl implLocation functionName typedPatterns typedExpression))
+   return $ StmtFunc (FnImpl (FuncImpl implLocation functionName typedPatterns typedExpression))
 
 typeCheckStmt imports (StmtSystem (SysImpl (SystemImpl implLocation systemName entityPatterns maybeWith body))) = do
    (SystemSig _ signatureEntities signatureResult signatureWith) <- fromJust <$> lookupCurrentSystem systemName
@@ -67,10 +67,10 @@ typeCheckStmt imports (StmtSystem (SysImpl (SystemImpl implLocation systemName e
       inferred <- zipWithM
          (\componentType (EntPatBinding pattern access) -> do
             (typedPattern, vars) <- inferPattern imports componentType pattern
-            pure (EntPatBinding typedPattern access, vars))
+            return (EntPatBinding typedPattern access, vars))
          componentTypes bindings
       let (typedBindings, varMaps) = unzip inferred
-      pure (EntityPattern typedBindings, varMaps)
+      return (EntityPattern typedBindings, varMaps)
    let typedEntityPatterns = map fst entityResults
    let entityVarMaps = concatMap snd entityResults
 
@@ -82,12 +82,12 @@ typeCheckStmt imports (StmtSystem (SysImpl (SystemImpl implLocation systemName e
             errSem (SESystemArityMismatch implLocation systemName (length withTypes) (length withPatterns))
          inferred <- zipWithM (inferPattern imports) (map withType withTypes) withPatterns
          let (typedWithPatterns, varMaps) = unzip inferred
-         pure (Just typedWithPatterns, varMaps)
+         return (Just typedWithPatterns, varMaps)
       (Just withPatterns, Nothing) -> do
          errSem (SESystemArityMismatch implLocation systemName 0 (length withPatterns))
          inferred <- mapM (inferPattern imports TyInvalid) withPatterns
          let (typedWithPatterns, varMaps) = unzip inferred
-         pure (Just typedWithPatterns, varMaps)
+         return (Just typedWithPatterns, varMaps)
 
    -- 3) withVars inferType of `body`
    typedBody <- withVars (M.unions (entityVarMaps ++ withVarsList)) (inferType imports body)
@@ -95,7 +95,7 @@ typeCheckStmt imports (StmtSystem (SysImpl (SystemImpl implLocation systemName e
    -- 4) compare types
    compareTypes implLocation signatureResult (typeOf typedBody)
 
-   pure $ StmtSystem (SysImpl (SystemImpl implLocation systemName typedEntityPatterns typedWith typedBody))
+   return $ StmtSystem (SysImpl (SystemImpl implLocation systemName typedEntityPatterns typedWith typedBody))
 
 typeCheckStmt _ (StmtFunc (FnDef definition)) = pure $ StmtFunc (FnDef definition)
 

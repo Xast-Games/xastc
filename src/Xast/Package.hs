@@ -71,7 +71,7 @@ defaultStdDirectories = do
    binDirectory <- takeDirectory <$> (getExecutablePath >>= canonicalizePath)
    userData <- getXdgDirectory XdgData ("xastc" </> "std")
    let installPrefix = takeDirectory binDirectory
-   pure
+   return
       [ installPrefix </> "share" </> "xastc" </> "std"
       , binDirectory </> "std"
       , userData
@@ -96,7 +96,7 @@ visitPackage stdDirectory visiting loaded package
       dependencies <- mapM loadPackage (dependencyDirectories stdDirectory package)
       let visitDependency = visitPackage stdDirectory (package.name : visiting)
       loadedWithDependencies <- foldM visitDependency loaded dependencies
-      pure (loadedWithDependencies ++ [package])
+      return (loadedWithDependencies ++ [package])
 
 -- | The cycle a package closes, e.g. @[a, b, a]@ when @a@ is reached again
 --   while visiting @[b, a]@.
@@ -133,7 +133,7 @@ loadPackage directory = do
       Left errors -> throwError (XastTomlDecodeError configFile <$> errors)
       Right found -> pure found
 
-   pure Package
+   return Package
       { name      = config.projectConfig.name
       , directory = directory
       , config    = config
@@ -173,7 +173,7 @@ parsePackage package = do
    let (errors, programs) = partitionEithers results
    unless (null errors) $
       throwError errors
-   pure programs
+   return programs
 
 parseOne :: FilePath -> Module -> IO (Either XastError (Program Parsed))
 parseOne directory module_ = runExceptT $ do
@@ -181,7 +181,7 @@ parseOne directory module_ = runExceptT $ do
    code <- liftIO $ readFile filepath
    program <- ExceptT $ pure $ parseProgram filepath (pack code)
    checkModuleName module_ program
-   pure program
+   return program
 
 -- | A module must be declared in the file its name points to,
 --   e.g. module @MyModule.MyUtils@ in @src/MyModule/MyUtils.xst@.

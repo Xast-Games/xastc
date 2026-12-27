@@ -190,3 +190,32 @@
     ```haskell
     import qualified Xast.Utils.List as L
     ```
+
+
+11. Write `return` for the value that ends a `do` block of several statements, and `pure` for everything else: the arms of a `case`, a function that is only a value, and every `()`. After statements `return` reads as "finish with this value", while `pure` in an arm just lifts a value into the monad. `return ()` returns nothing and looks like leaving the function early, so a unit is always `pure ()`:
+
+    **BAD:**
+    ```haskell
+    register name = do
+        modify (M.insert name)
+        pure name
+
+    classify = \case
+        Bad  -> err "bad"
+        Good -> return value
+
+    done = return ()
+    ```
+
+    **GOOD:**
+    ```haskell
+    register name = do
+        modify (M.insert name)
+        return name
+
+    classify = \case
+        Bad  -> err "bad"
+        Good -> pure value
+
+    done = pure ()
+    ```

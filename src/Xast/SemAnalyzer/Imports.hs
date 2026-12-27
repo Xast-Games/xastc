@@ -263,12 +263,12 @@ resolveExportItem context item =
          Right <$> case (M.lookup item.name originSymbols, item.members) of
             (Just (SymbolCtor _ _ ctorSignature), _) -> do
                errSem (SEExportedCtorAlone context.location item.name ctorSignature.owner.name)
-               pure mempty
+               return mempty
             (Just symbol, NoMembers) ->
                pure (exportTypeWith context origin symbol item.name [] [])
             (Just symbol, AllMembers) -> do
                let (ctors, fieldNames) = typeMembers originSymbols symbol
-               pure (exportTypeWith context origin symbol item.name ctors fieldNames)
+               return (exportTypeWith context origin symbol item.name ctors fieldNames)
             (Just symbol, SomeMembers listed) -> do
                let (ctors, fieldNames) = typeMembers originSymbols symbol
                let unknown = filter (\member -> member `notElem` ctors && member `notElem` fieldNames) listed
@@ -276,7 +276,7 @@ resolveExportItem context item =
                   errSem (SEInvalidExportMembers context.location item.name unknown)
                let listedCtors = filter (`elem` ctors) listed
                let listedFields = filter (`elem` fieldNames) listed
-               pure (exportTypeWith context origin symbol item.name listedCtors listedFields)
+               return (exportTypeWith context origin symbol item.name listedCtors listedFields)
             (Nothing, _) -> pure mempty
 
 -- | A type (or a function) with the constructors and fields chosen for export.
@@ -388,7 +388,7 @@ resolveRedundantImports (Program _ imports _ _) =
    when (length imports >= 2) $ do
       forM_ (pairs imports) $ \importPair -> case uncurry intersectImport importPair of
          Just redundant -> warnSem (SWRedundantImport redundant)
-         Nothing        -> return ()
+         Nothing        -> pure ()
 
 resolveCyclicImports :: [Program Parsed] -> SemAnalyzer ()
 resolveCyclicImports progs = do
@@ -422,12 +422,12 @@ detectCycle
 detectCycle moduleMap moduleLocations visited path current loc
    | current `S.member` visited =
       case dropWhile (/= current) path of
-         [] -> return ()
+         [] -> pure ()
          cycle' -> unless (allEqual cycle') $
             errSem (SECyclicImportError cycle' loc)
    | otherwise =
       case M.lookup current moduleMap of
-         Nothing -> return ()
+         Nothing -> pure ()
          Just imports ->
             forM_ imports $ \importedModule ->
                forM_ (M.lookup importedModule moduleLocations)
@@ -442,4 +442,4 @@ resolveSelfImport :: Program Parsed -> SemAnalyzer ()
 resolveSelfImport (Program (ModuleDef from this _) imports _ _) =
    case filter (\(Located _ (ImportDef imported _)) -> imported == this) imports of
       (Located to _):_ -> errSem (SESelfImportError this from to)
-      [] -> return ()
+      [] -> pure ()

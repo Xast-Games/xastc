@@ -260,7 +260,7 @@ bindingName (KirBindingId index) = "_b" <> T.pack (show index)
 codegenBlock :: KirBlock -> CCodegen [CStmt]
 codegenBlock block = do
    stmts <- codegenInstructs block.instructs
-   pure (stmts ++ codegenTerm block.term)
+   return (stmts ++ codegenTerm block.term)
 
 codegenTerm :: KirTerm -> [CStmt]
 codegenTerm (KirReturn maybeValue) = [CReturn (valueToExpr <$> maybeValue)]
@@ -291,11 +291,11 @@ codegenInstruct = \case
    KirConstruct { ty = builtType, ctor = ctor, args = fields, dst = KirName resultName } -> do
       env <- ask
       let value = constructExpr env.types builtType ctor (map valueToExpr fields)
-      pure [CDeclStmt (typeToCType builtType) resultName (Just value)]
+      return [CDeclStmt (typeToCType builtType) resultName (Just value)]
    KirField { ty = fieldType, src = source, ctor = ctor, fieldName = fieldName, dst = KirName resultName } -> do
       env <- ask
       let access = fieldAccess env.types (valueToExpr source) ctor fieldName
-      pure [CDeclStmt (typeToCType fieldType) resultName (Just access)]
+      return [CDeclStmt (typeToCType fieldType) resultName (Just access)]
    KirMatch { ty = matchType, scrutinee = scrutinee, arms = arms, fallback = fallback, dest = dest, exhaustive = exhaustive } -> do
       env <- ask
       let scrutineeExpr = matchedTag env.types arms (valueToExpr scrutinee)
@@ -429,7 +429,7 @@ codegenMatch
    -> CCodegen [CStmt]
 codegenMatch matchType scrutinee arms fallback dest exhaustive = do
    armStmts <- if canSwitch then codegenSwitch else fromMaybe [] <$> goIf arms
-   pure (declStmt ++ armStmts)
+   return (declStmt ++ armStmts)
    where
       scrutExpr = scrutinee
 
@@ -451,20 +451,20 @@ codegenMatch matchType scrutinee arms fallback dest exhaustive = do
       codegenSwitch = do
          cases <- forM arms $ \(KirMatchArm { tag = tag, branch = branch }) -> do
             caseStmts <- codegenInstructs branch.instructs
-            pure (tagToExpr tag, caseStmts ++ assignDest branch.value)
+            return (tagToExpr tag, caseStmts ++ assignDest branch.value)
          defaultBranch <- case fallback of
             Just branch -> do
                defStmts <- codegenInstructs branch.instructs
-               pure (CDefaultStmts (defStmts ++ assignDest branch.value))
+               return (CDefaultStmts (defStmts ++ assignDest branch.value))
             Nothing -> pure CDefaultUnreachable
-         pure [CSwitch scrutExpr cases defaultBranch]
+         return [CSwitch scrutExpr cases defaultBranch]
 
       goIf :: [KirMatchArm] -> CCodegen (Maybe [CStmt])
       goIf [] = traverse codegenBranch fallback
       goIf (KirMatchArm { tag = tag, branch = branch } : rest) = do
          armStmts <- codegenInstructs branch.instructs
          elseStmt <- goIf rest
-         pure $ Just
+         return $ Just
             [ CIf
                (CBinary Eq scrutExpr (tagToExpr tag))
                (armStmts ++ assignDest branch.value)
@@ -473,7 +473,7 @@ codegenMatch matchType scrutinee arms fallback dest exhaustive = do
 
       codegenBranch branch = do
          defStmts <- codegenInstructs branch.instructs
-         pure (defStmts ++ assignDest branch.value)
+         return (defStmts ++ assignDest branch.value)
 
       -- a match with an erased result has nothing to assign
       assignDest branchValue

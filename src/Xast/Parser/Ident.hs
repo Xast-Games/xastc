@@ -35,14 +35,14 @@ fnIdent = try $ do
    ident <- camelCase
    if ident.inner `elem` reserved
       then fail ("keyword `" ++ unpack ident.inner ++ "` is reserved")
-      else return ident
+      else pure ident
 
 varIdent :: Parser Ident
 varIdent = try $ do
    ident <- camelCase
    if ident.inner `elem` reserved
       then fail ("keyword `" ++ unpack ident.inner ++ "` is reserved")
-      else return ident
+      else pure ident
 
 pascalCase :: Parser Ident
 pascalCase = lexeme $ do

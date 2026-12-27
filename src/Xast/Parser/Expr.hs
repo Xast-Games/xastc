@@ -57,7 +57,7 @@ atomExpr = do
    getters <- many (located (try (symbol "." *> varGetter)))
    let based = foldl' applyGetter base getters
    updates <- many (located recUpdateBlock)
-   pure $ foldl' applyRecUpdate based updates
+   return $ foldl' applyRecUpdate based updates
    where
       applyGetter l (Located (Location _ offR lenR) getter) =
          let Location posL offL _ = exprLoc l
@@ -114,7 +114,7 @@ matchWing = MatchWing <$> pattern' <* symbol "->" <*> expr
 term :: Parser (Expr Parsed)
 term = do
    atoms <- some atomExpr
-   pure $ foldl1' app atoms
+   return $ foldl1' app atoms
    where
       app l r =
          let Location posL offL _ = exprLoc l
@@ -264,12 +264,12 @@ binary op = do
    off <- getOffset
    _ <- symbol (opToken op)
    let opLoc = Location pos off (opLen op)
-   pure (binOp opLoc op)
+   return (binOp opLoc op)
 
 applyLeft :: Parser (Expr Parsed -> Expr Parsed -> Expr Parsed)
 applyLeft = do
    _ <- symbol (opToken OpApply)
-   pure $ \f x ->
+   return $ \f x ->
       let Location posF offF _ = exprLoc f
           Location _ offX lenX = exprLoc x
       in ExpApp (ParsedInfo (Location posF offF ((offX + lenX) - offF))) f x
@@ -277,7 +277,7 @@ applyLeft = do
 pipeRight :: Parser (Expr Parsed -> Expr Parsed -> Expr Parsed)
 pipeRight = do
    _ <- symbol (opToken OpPipe)
-   pure $ \x f ->
+   return $ \x f ->
       let Location posX offX _ = exprLoc x
           Location _ offF lenF = exprLoc f
       in ExpApp (ParsedInfo (Location posX offX ((offF + lenF) - offX))) f x
@@ -291,7 +291,7 @@ binaryGuarded op forbidden = do
    off <- getOffset
    _ <- lexeme (try (string (opToken op) <* notFollowedBy (satisfy (`elem` forbidden))))
    let opLoc = Location pos off (opLen op)
-   pure (binOp opLoc op)
+   return (binOp opLoc op)
 
 -- | A @-@ before a number is part of the literal, before anything else it applies @opNeg@.
 negation :: Parser (Expr Parsed -> Expr Parsed)
@@ -315,7 +315,7 @@ unaryDirect op = do
    off <- getOffset
    _ <- symbol (opToken op)
    let opLoc = Location pos off (opLen op)
-   pure $ \x ->
+   return $ \x ->
       let Location _ offX lenX = exprLoc x
       in ExpApp (ParsedInfo (Location pos off ((offX + lenX) - off))) (opVar opLoc op) x
 

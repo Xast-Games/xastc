@@ -25,7 +25,7 @@ inferPattern
 inferPattern imports ty pattern = case pattern of
    PatVar (ResolvedInfo location maybeResolution) name -> do
       varId <- freshVarId
-      pure (PatVar (TypedInfo location ty maybeResolution) name, M.singleton name (VarInfo ty varId []))
+      return (PatVar (TypedInfo location ty maybeResolution) name, M.singleton name (VarInfo ty varId []))
 
    PatWildcard (ResolvedInfo location maybeResolution) ->
       pure (PatWildcard (TypedInfo location ty maybeResolution), M.empty)
@@ -34,7 +34,7 @@ inferPattern imports ty pattern = case pattern of
       checkLiteralBounds literal location
       literalTy <- literalType imports literal
       unify location ty literalTy
-      pure (PatLit (TypedInfo location ty maybeResolution) literal, M.empty)
+      return (PatLit (TypedInfo location ty maybeResolution) literal, M.empty)
 
    PatList (ResolvedInfo location maybeResolution) patterns -> do
       elementTypeVar <- freshTyVar
@@ -42,14 +42,14 @@ inferPattern imports ty pattern = case pattern of
       unify location ty patternListType
       inferred <- mapM (inferPattern imports elementTypeVar) patterns
       let (typedPatterns, varMaps) = unzip inferred
-      pure (PatList (TypedInfo location ty maybeResolution) typedPatterns, M.unions varMaps)
+      return (PatList (TypedInfo location ty maybeResolution) typedPatterns, M.unions varMaps)
 
    PatTuple (ResolvedInfo location maybeResolution) patterns -> do
       elementTypeVars <- mapM (const freshTyVar) patterns
       unify location ty (TyTuple elementTypeVars)
       inferred <- zipWithM (inferPattern imports) elementTypeVars patterns
       let (typedPatterns, varMaps) = unzip inferred
-      pure (PatTuple (TypedInfo location ty maybeResolution) typedPatterns, M.unions varMaps)
+      return (PatTuple (TypedInfo location ty maybeResolution) typedPatterns, M.unions varMaps)
 
    PatCon (ResolvedInfo location maybeResolution) ctorIdent patterns -> do
       moduleCtor <- lookupCurrentConstructor ctorIdent
@@ -58,7 +58,7 @@ inferPattern imports ty pattern = case pattern of
          Nothing -> do
             inferred <- mapM (inferPattern imports TyInvalid) patterns
             let typedPatterns = map fst inferred
-            pure (PatCon (TypedInfo location TyInvalid maybeResolution) ctorIdent typedPatterns, M.empty)
+            return (PatCon (TypedInfo location TyInvalid maybeResolution) ctorIdent typedPatterns, M.empty)
 
          Just symbol@(SymbolCtor _ ctorId _) -> do
             let maybeResolution' = Just (ResConstructor ctorId)
@@ -74,11 +74,11 @@ inferPattern imports ty pattern = case pattern of
                   errSem (SECtorArityMismatch location ctorIdent (length expectedFieldTys) (length patterns))
                   inferred <- mapM (inferPattern imports TyInvalid) patterns
                   let typedPatterns = map fst inferred
-                  pure (PatCon (TypedInfo location ctorResultTy maybeResolution') ctorIdent typedPatterns, M.empty)
+                  return (PatCon (TypedInfo location ctorResultTy maybeResolution') ctorIdent typedPatterns, M.empty)
                else do
                   inferred <- zipWithM (inferPattern imports) expectedFieldTys patterns
                   let (typedPatterns, varMaps) = unzip inferred
-                  pure (PatCon (TypedInfo location ctorResultTy maybeResolution') ctorIdent typedPatterns, M.unions varMaps)
+                  return (PatCon (TypedInfo location ctorResultTy maybeResolution') ctorIdent typedPatterns, M.unions varMaps)
 
          Just invalid ->
             unreachableWith $ "Invalid constructor symbol at " ++ show location ++ ": " ++ show invalid

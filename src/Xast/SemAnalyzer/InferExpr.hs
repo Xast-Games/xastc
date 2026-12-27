@@ -28,7 +28,7 @@ inferType
 inferType imports expression = case expression of
    ExpLit (ResolvedInfo location maybeResolution) literal -> do
       exprType <- literalType imports literal
-      pure $ ExpLit (TypedInfo location exprType maybeResolution) literal
+      return $ ExpLit (TypedInfo location exprType maybeResolution) literal
 
    ExpVar (ResolvedInfo location maybeResolution) Nothing name -> do
       localSymbol <- lookupLocal name
@@ -38,14 +38,14 @@ inferType imports expression = case expression of
          Just varInfo -> do
             varType     <- resolve varInfo.ty
             fresh <- mapM (const freshTyVar) varInfo.quantified
-            pure (substTyVars (M.fromList (zip varInfo.quantified fresh)) varType)
+            return (substTyVars (M.fromList (zip varInfo.quantified fresh)) varType)
          Nothing -> case moduleSymbol <|> importedSymbol of
             Just (SymbolFn _ _ signature)       -> instantiate location signature
             Just (SymbolExternFn _ _ signature) -> instantiate location signature
             _                                   -> do
                errSem (SEUndefinedVar location name)
-               pure TyInvalid
-      pure $ ExpVar (TypedInfo location exprType maybeResolution) Nothing name
+               return TyInvalid
+      return $ ExpVar (TypedInfo location exprType maybeResolution) Nothing name
 
    ExpVar (ResolvedInfo location maybeResolution) (Just alias) name -> do
       symbol <- lookupQualifiedSymbol imports alias name
@@ -54,8 +54,8 @@ inferType imports expression = case expression of
          Just (SymbolExternFn _ _ signature) -> instantiate location signature
          _                                   -> do
             errSem (SEUndefinedVar location name)
-            pure TyInvalid
-      pure $ ExpVar (TypedInfo location exprType maybeResolution) (Just alias) name
+            return TyInvalid
+      return $ ExpVar (TypedInfo location exprType maybeResolution) (Just alias) name
 
    ExpCon (ResolvedInfo location maybeResolution) Nothing name -> do
       moduleCtor <- lookupCurrentConstructor name
@@ -64,8 +64,8 @@ inferType imports expression = case expression of
          Just symbol -> ctorType location symbol
          Nothing     -> do
             errSem (SEUndefinedCon location name)
-            pure TyInvalid
-      pure $ ExpCon (TypedInfo location exprType maybeResolution) Nothing name
+            return TyInvalid
+      return $ ExpCon (TypedInfo location exprType maybeResolution) Nothing name
 
    ExpCon (ResolvedInfo location maybeResolution) (Just alias) name -> do
       ctor <- lookupQualifiedConstructor imports alias name
@@ -73,18 +73,18 @@ inferType imports expression = case expression of
          Just symbol -> ctorType location symbol
          Nothing     -> do
             errSem (SEUndefinedCon location name)
-            pure TyInvalid
-      pure $ ExpCon (TypedInfo location exprType maybeResolution) (Just alias) name
+            return TyInvalid
+      return $ ExpCon (TypedInfo location exprType maybeResolution) (Just alias) name
 
    ExpApp {} -> inferApplication imports expression
 
    ExpTuple (ResolvedInfo location maybeResolution) elements -> do
       typedElements <- mapM (inferType imports) elements
-      pure $ ExpTuple (TypedInfo location (TyTuple (map typeOf typedElements)) maybeResolution) typedElements
+      return $ ExpTuple (TypedInfo location (TyTuple (map typeOf typedElements)) maybeResolution) typedElements
 
    ExpList (ResolvedInfo location maybeResolution) [] -> do
       exprType <- genericList imports
-      pure $ ExpList (TypedInfo location exprType maybeResolution) []
+      return $ ExpList (TypedInfo location exprType maybeResolution) []
 
    ExpList (ResolvedInfo location maybeResolution) (first:rest) -> do
       typedFirst <- inferType imports first
@@ -97,7 +97,7 @@ inferType imports expression = case expression of
       -- Type of list is defined as `List a`,
       -- where a is a type of the first element
       exprType <- listType imports (typeOf typedFirst)
-      pure $ ExpList (TypedInfo location exprType maybeResolution) (typedFirst:typedRest)
+      return $ ExpList (TypedInfo location exprType maybeResolution) (typedFirst:typedRest)
 
    ExpIfThen (ResolvedInfo location maybeResolution) (IfThenElse condition thenBranch elseBranch) -> do
       -- Compare `if` type with Bool
@@ -109,18 +109,18 @@ inferType imports expression = case expression of
       typedElse <- inferType imports elseBranch
       compareThenElse (exprAnnotation typedThen).location (typeOf typedThen) (exprAnnotation typedElse).location (typeOf typedElse)
       -- Type of the whole expression is the type of the `then` block
-      pure $ ExpIfThen (TypedInfo location (typeOf typedThen) maybeResolution) (IfThenElse typedCondition typedThen typedElse)
+      return $ ExpIfThen (TypedInfo location (typeOf typedThen) maybeResolution) (IfThenElse typedCondition typedThen typedElse)
 
    ExpLetIn (ResolvedInfo location maybeResolution) (LetIn bindings body) -> do
       (typedBinds, typedBody) <- typeLetBinds imports bindings body
-      pure $ ExpLetIn (TypedInfo location (typeOf typedBody) maybeResolution) (LetIn typedBinds typedBody)
+      return $ ExpLetIn (TypedInfo location (typeOf typedBody) maybeResolution) (LetIn typedBinds typedBody)
 
    ExpMatch (ResolvedInfo location maybeResolution) (Match scrutinee matches _) -> do
       typedScrutinee <- inferType imports scrutinee
       typedWings <- forM matches $ \(MatchWing pattern branch) -> do
          (typedPattern, patternVars) <- inferPattern imports (typeOf typedScrutinee) pattern
          typedBranch <- withVars patternVars (inferType imports branch)
-         pure (MatchWing typedPattern typedBranch, typeOf typedBranch)
+         return (MatchWing typedPattern typedBranch, typeOf typedBranch)
       exprType <- case typedWings of
          [] -> pure TyInvalid
          ((_, firstType):rest) -> do
@@ -128,7 +128,7 @@ inferType imports expression = case expression of
             resolve firstType
       scrutineeType <- resolve (typeOf typedScrutinee)
       isExhaustive <- checkMatchExhaustive location scrutineeType (map (patOf . fst) typedWings)
-      pure $ ExpMatch (TypedInfo location exprType maybeResolution) (Match typedScrutinee (map fst typedWings) isExhaustive)
+      return $ ExpMatch (TypedInfo location exprType maybeResolution) (Match typedScrutinee (map fst typedWings) isExhaustive)
 
    ExpLambda (ResolvedInfo location maybeResolution) lambda ->
       inferLambda imports Nothing location maybeResolution lambda
@@ -138,7 +138,7 @@ inferType imports expression = case expression of
          Nothing -> do
             moduleCtor <- lookupCurrentConstructor ctorName
             importedCtor <- lookupUnqualifiedConstructor imports ctorName
-            pure (moduleCtor <|> importedCtor)
+            return (moduleCtor <|> importedCtor)
          Just alias -> lookupQualifiedConstructor imports alias ctorName
 
       (exprType, typedAssigns) <- case maybeSymbol of
@@ -155,19 +155,19 @@ inferType imports expression = case expression of
                      checkFieldVisible location owner fieldName.node
                      compareTypes location expectedType (typeOf typedValue)
                   Nothing           -> errSem (SEUnknownField location ctorName fieldName.node)
-               pure $ RecAssign fieldName typedValue
+               return $ RecAssign fieldName typedValue
             reportDuplicateFields ctorName assigns
             reportMissingFields location ctorName (fromMaybe [] maybeFieldNames) assigns
-            pure (ctorResultTy, typedFieldAssigns)
+            return (ctorResultTy, typedFieldAssigns)
 
          _ -> do
             errSem (SEUndefinedCon location ctorName)
             typedFieldAssigns <- forM assigns $ \(RecAssign fieldName value) -> do
                typedValue <- inferType imports value
-               pure $ RecAssign fieldName typedValue
-            pure (TyInvalid, typedFieldAssigns)
+               return $ RecAssign fieldName typedValue
+            return (TyInvalid, typedFieldAssigns)
 
-      pure $ ExpRecConstruct (TypedInfo location exprType maybeResolution) (RecConstruct bindAlias ctorName typedAssigns)
+      return $ ExpRecConstruct (TypedInfo location exprType maybeResolution) (RecConstruct bindAlias ctorName typedAssigns)
 
    ExpRecUpdate (ResolvedInfo location maybeResolution) (RecUpdate base assigns) -> do
       typedBase <- inferType imports base
@@ -184,12 +184,12 @@ inferType imports expression = case expression of
                      compareTypes location expectedType (typeOf typedValue)
                   Nothing           -> errSem (SEUnknownField location recordName.name fieldName.node)
             Nothing -> pure ()
-         pure $ RecAssign fieldName typedValue
+         return $ RecAssign fieldName typedValue
 
       forM_ fields $ \(recordName, _, _) ->
          reportDuplicateFields recordName.name assigns
 
-      pure $ ExpRecUpdate (TypedInfo location baseType maybeResolution) (RecUpdate typedBase typedAssigns)
+      return $ ExpRecUpdate (TypedInfo location baseType maybeResolution) (RecUpdate typedBase typedAssigns)
 
    ExpVarGetter (ResolvedInfo location maybeResolution) baseExpression getter -> do
       typedBaseExpression <- inferType imports baseExpression
@@ -207,7 +207,7 @@ inferType imports expression = case expression of
          GetTupleField index -> case baseType of
             TyTuple elementTypes 
                | index >= 0 && index < length elementTypes -> 
-                  return $ elementTypes !! index
+                  pure $ elementTypes !! index
             TyTuple _ -> do
                errSem (SEInvalidTupleIndex location baseType index)
                return TyInvalid
@@ -223,9 +223,9 @@ inferType imports expression = case expression of
                      errSem (SEInvalidTupleIndex location baseType index)
                      return TyInvalid
                   _ -> 
-                     return TyInvalid
+                     pure TyInvalid
 
-      pure $ ExpVarGetter (TypedInfo location exprType maybeResolution) typedBaseExpression getter
+      return $ ExpVarGetter (TypedInfo location exprType maybeResolution) typedBaseExpression getter
 
 -- | Infers a whole application: an unknown head gets one parameter per argument.
 inferApplication :: [Located ImportDef] -> Expr Resolved -> SemAnalyzer (Expr Typed)
@@ -253,7 +253,7 @@ applyOperand imports typedFunction (ResolvedInfo location maybeResolution, opera
          _                      -> Nothing
    typedOperand <- inferOperand imports expectedType operand
    exprType <- applyTypes location (typeOf typedFunction) (typeOf typedOperand)
-   pure $ ExpApp (TypedInfo location exprType maybeResolution) typedFunction typedOperand
+   return $ ExpApp (TypedInfo location exprType maybeResolution) typedFunction typedOperand
 
 -- | A lambda argument is checked against the parameter type, any other is inferred alone.
 inferOperand :: [Located ImportDef] -> Maybe Type -> Expr Resolved -> SemAnalyzer (Expr Typed)
@@ -294,7 +294,7 @@ inferLambda imports expectedType location maybeResolution (Lambda args body) = d
    let markedArgTypes = zipWith MarkedType marks resolvedArgTypes
    let resultMarks    = fromMaybe (inferredResultMarks typedArgs typedBody) expectedMarks
    let exprType = functionType markedArgTypes (resultSlotsOf resultMarks resolvedBodyType)
-   pure $ ExpLambda (TypedInfo location exprType maybeResolution) (Lambda typedArgs typedBody)
+   return $ ExpLambda (TypedInfo location exprType maybeResolution) (Lambda typedArgs typedBody)
 
 -- | The expected parameters, if there are as many as in the lambda.
 expectedParametersOf :: Int -> Maybe Type -> SemAnalyzer (Maybe [MarkedType])
@@ -302,7 +302,7 @@ expectedParametersOf count = \case
    Nothing       -> pure Nothing
    Just expected -> do
       resolved <- resolve expected
-      pure $ case resolved of
+      return $ case resolved of
          TyFn parameters _ | length parameters == count -> Just parameters
          _                                              -> Nothing
 
@@ -312,7 +312,7 @@ expectedResultMarks = \case
    Nothing       -> pure Nothing
    Just expected -> do
       resolved <- resolve expected
-      pure $ case resolved of
+      return $ case resolved of
          TyFn _ results -> Just (map (.mark) results)
          _              -> Nothing
 
@@ -512,11 +512,11 @@ typeLetBinds imports (Let pattern value : rest) body = do
    generalizedVars <- mapM generalizeVar patternVars
 
    (typedRest, typedBody) <- withVars generalizedVars (typeLetBinds imports rest body)
-   pure (Let typedPattern typedValue : typedRest, typedBody)
+   return (Let typedPattern typedValue : typedRest, typedBody)
 
 -- | Makes a let-bound name polymorphic in the type variables only it uses,
 --   e.g. @g : fn(t0) -> t0@ becomes @∀t0. fn(t0) -> t0@.
 generalizeVar :: VarInfo -> SemAnalyzer VarInfo
 generalizeVar varInfo = do
    quantifiedVars <- generalize varInfo.ty
-   pure varInfo { quantified = quantifiedVars }
+   return varInfo { quantified = quantifiedVars }

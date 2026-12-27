@@ -27,7 +27,7 @@ ctorType _ (SymbolCtor _ _ (CtorSig ownerIdent generics _ fieldTys)) = do
        fieldTypes = map (substGnr subst) fieldTys
        builtType = foldl' TyApp (TyCon ownerIdent) fresh
    -- unmarked: storing an argument in a constructor is a move or a clone at the call
-   pure $ if null fieldTypes then builtType else functionType (map readOnly fieldTypes) [readOnly builtType]
+   return $ if null fieldTypes then builtType else functionType (map readOnly fieldTypes) [readOnly builtType]
 ctorType location invalid =
    unreachableWith $ "Invalid constructor symbol at " ++ show location ++ ": " ++ show invalid
 
@@ -43,16 +43,16 @@ applyTypes location applicantTy operandTy = do
 
       TyFn [] _ -> do
          errSem (SETooManyArgs location applicantTy')
-         pure TyInvalid
+         return TyInvalid
 
       TyVar varId -> do
          returnTypeVar <- freshTyVar
          bindOrFail location varId (functionType [readOnly operandTy] [readOnly returnTypeVar])
-         pure returnTypeVar
+         return returnTypeVar
 
       _ -> do
          errSem (SENotAFunction location applicantTy')
-         pure TyInvalid
+         return TyInvalid
 
 -- | Unify `expected` with `current`, binding any unresolved type variables
 -- on either side. `unify` reports its own (generic) `SETypeError` on
@@ -93,7 +93,7 @@ unifyMismatched unification = do
    let mismatches = reports
          |> filter isSemError
          |> filter (not . isConstraintError)
-   pure (not (null mismatches))
+   return (not (null mismatches))
 
 isSemError :: SemReport -> Bool
 isSemError (SemError _) = True
@@ -119,7 +119,7 @@ genericList imports = freshTyVar >>= listType imports
 listType :: [Located ImportDef] -> Type -> SemAnalyzer Type
 listType imports elementType = do
    listConstructor <- builtinType imports (Ident "List")
-   pure (TyApp listConstructor elementType)
+   return (TyApp listConstructor elementType)
 
 boolType :: [Located ImportDef] -> SemAnalyzer Type
 boolType imports = builtinType imports (Ident "Bool")
@@ -131,6 +131,6 @@ builtinType :: [Located ImportDef] -> TypeName -> SemAnalyzer Type
 builtinType imports name = do
    visibleModule <- findTypeModule imports name
    anyModule <- findAnyTypeModule name
-   pure $ case visibleModule <|> anyModule of
+   return $ case visibleModule <|> anyModule of
       Just module' -> typeIn module' name
       Nothing      -> unresolvedType name

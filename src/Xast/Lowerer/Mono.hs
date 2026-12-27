@@ -41,7 +41,7 @@ monoType type' = case splitApp type' of
       else do
          mapM_ monoType args
          kirName <- requestType (TypeInst qualified args)
-         pure (monomorphicType kirName)
+         return (monomorphicType kirName)
 
    _ -> case type' of
       TyTuple [single] -> monoType single
@@ -72,7 +72,7 @@ requestType instance' = gets (M.lookup instance' . (.typeInsts)) >>= \case
          { typeInsts = M.insert instance' kirName state.typeInsts
          , typeQueue = instance' : state.typeQueue
          }
-      pure kirName
+      return kirName
 
 -- | The name of a function at the types of one use. A generic function gets
 --   an instance per set of types, e.g. @Std_Option_isSome_Std_Num_Int@.
@@ -89,7 +89,7 @@ requestFunction name usedType = do
    known <- gets (M.member instance' . (.funcInsts))
    unless (M.null typeParams || known) $
       enqueueFunction FunctionRequest { instance' = instance', typeParams = typeParams }
-   pure (KirName (mangle instance'))
+   return (KirName (mangle instance'))
 
 lookupFunctionTemplate :: QualifiedIdent -> Lowerer FunctionTemplate
 lookupFunctionTemplate name = gets (M.lookup name . (.funcTmpls)) >>= \case
@@ -140,7 +140,7 @@ requestIntrinsic decl usedType = do
                , retTy     = result
                }
          modify $ \state -> state { intrinsicInsts = M.insert instance' definition state.intrinsicInsts }
-         pure definition.name
+         return definition.name
 
 -- | The monomorphic parameter and result types of a function type,
 --   e.g. @([Int, Int], Bool)@ for @fn(Int, Int) -> Bool@.
@@ -149,7 +149,7 @@ monoSignature = \case
    TyFn params results -> do
       monoParams <- mapM (monoType . (.ty)) params
       monoResult <- monoType (joinResults results)
-      pure (monoParams, monoResult)
+      return (monoParams, monoResult)
    other -> error ("function used at a non-function type " ++ show other)
 
 -- | Maps each generic, @number@ and @concatenative@ of a signature to its type
@@ -253,8 +253,8 @@ buildUserTypeDef instance' = do
    ctors <- forM template.ctors $ \ctor -> do
       fields <- forM (payloadFields ctor.payload) $ \(fieldName, fieldType) -> do
          monoFieldType <- monoType (subst substitution fieldType)
-         pure KirFieldDef { name = fieldName, ty = monoFieldType }
-      pure KirCtor
+         return KirFieldDef { name = fieldName, ty = monoFieldType }
+      return KirCtor
          { name   = mangleCtor (foldl TyApp (TyCon instance'.name) instance'.args) ctor.name
          , fields = fields
          }

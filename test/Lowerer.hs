@@ -293,14 +293,14 @@ lowerFunctions :: [Text] -> IO [KirFunction]
 lowerFunctions declarations = do
    analysis <- analyzed declarations
    let (kiras, _, _) = lowerPrograms analysis
-   pure (concatMap (.functions) kiras)
+   return (concatMap (.functions) kiras)
 
 -- | The lowered program after the zero-sized values were erased from it.
 lowerAndErase :: [Text] -> IO EraseResult
 lowerAndErase declarations = do
    analysis <- analyzed declarations
    let (kiras, typeDefs, _) = lowerPrograms analysis
-   pure (eraseZeroSized kiras typeDefs)
+   return (eraseZeroSized kiras typeDefs)
 
 countInstructions :: [KirInstruct] -> InstructionCounts
 countInstructions instructions = InstructionCounts

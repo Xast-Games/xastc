@@ -45,7 +45,7 @@ analyzeStmt definitions = \case
       return (StmtFunc (FnImpl impl'))
 
    -- Systems are not analyzed yet
-   other -> return (fmap (livenessInfo Nothing) other)
+   other -> pure (fmap (livenessInfo Nothing) other)
 
 analyzeFunction
    :: [Mark]
@@ -86,7 +86,7 @@ analyzeExpr
 analyzeExpr usage neededAfter expr = case expr of
    ExpVar { info, bind, name }
       | isLocal info.res -> analyzePath usage S.empty neededAfter expr
-      | otherwise -> return
+      | otherwise -> pure
          ( neededAfter
          , ExpVar { info = livenessInfo Nothing info, ..}
          )
@@ -216,8 +216,8 @@ analyzeExpr usage neededAfter expr = case expr of
             }
          )
 
-   ExpLit {} -> return (neededAfter, fmap (livenessInfo Nothing) expr)
-   ExpCon {} -> return (neededAfter, fmap (livenessInfo Nothing) expr)
+   ExpLit {} -> pure (neededAfter, fmap (livenessInfo Nothing) expr)
+   ExpCon {} -> pure (neededAfter, fmap (livenessInfo Nothing) expr)
 
    ExpRecUpdate { info, update } -> do
       let updatedFields = S.fromList [assign.name.node | assign <- update.assigns]
@@ -301,7 +301,7 @@ isBorrowed = \case
    ExpVarGetter { base } -> 
       isBorrowed base
    _ -> 
-      return False
+      pure False
 
 analyzeMatches
    :: Usage
@@ -527,7 +527,7 @@ analyzePath usage except neededAfter expr = case placeOf expr of
       let kind handed = if null getters then handed else FieldHandedOn
       decision <- case usage of
          Handed handed -> Just <$> decideUse (kind handed) info path neededAfter
-         ReadOnly      -> return Nothing
+         ReadOnly      -> pure Nothing
 
       -- a lambda bound to this name keeps its captures alive
       captures <- asks (M.findWithDefault S.empty name . (.lambdaCaptures))

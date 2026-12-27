@@ -48,7 +48,7 @@ field = do
 type' :: Parser Type
 type' = do
    atoms <- some atomType
-   pure (foldl1' TyApp atoms)
+   return (foldl1' TyApp atoms)
 
 atomType :: Parser Type
 atomType = choice
@@ -66,7 +66,7 @@ fnType = do
    params  <- markedParams
    _       <- symbol "->"
    results <- markedResults
-   pure (functionType (map (.node) params) (map (.node) results))
+   return (functionType (map (.node) params) (map (.node) results))
 
 -- | Parameters in parentheses, each a type with an optional @*@: @(Int, *Vec a)@.
 markedParams :: Parser [Located MarkedType]
@@ -98,7 +98,7 @@ markedType :: Parser (Located MarkedType)
 markedType = located $ do
    mark <- mark'
    ty   <- type'
-   pure MarkedType { .. }
+   return MarkedType { .. }
 
 typeIntrinsic :: Parser TyIntrinsic
 typeIntrinsic = choice

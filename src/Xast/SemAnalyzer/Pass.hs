@@ -125,15 +125,15 @@ collectCtorSpans symTable = M.fromList
 checkedUses :: [Program LivenessAnalyzed] -> SemAnalyzer [Program LivenessAnalyzed]
 checkedUses programs = do
    forM_ programs reportRejectedUses
-   pure programs
+   return programs
 
 checkedHandBack :: [Program LivenessAnalyzed] -> SemAnalyzer [Program LivenessAnalyzed]
 checkedHandBack programs = do
    symTable <- get
    forM_ programs (checkHandBack (collectCtorSpans symTable) (declaredPairings symTable))
-   pure programs
+   return programs
 
 checkedOwnership :: [Program Parsed] -> SemAnalyzer [Program Parsed]
 checkedOwnership programs = do
    forM_ programs checkOwnership
-   pure programs
+   return programs

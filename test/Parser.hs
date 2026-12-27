@@ -2015,7 +2015,7 @@ assertFails :: Parser a -> Text -> Assertion
 assertFails p input =
    case runParser (p <* eof) "<test>" input of
       Right _ -> assertFailure "Expected failure, but parsing succeeded"
-      Left _  -> return ()
+      Left _  -> pure ()
 
 -- | `program` yields a `Text -> Program Parsed` waiting on the source text to
 -- fill in `progSource`; feed it back the same source that's given to

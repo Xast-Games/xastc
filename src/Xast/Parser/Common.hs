@@ -21,7 +21,7 @@ located p = do
    pos <- getSourcePos
    node <- p
    offset2 <- getOffset
-   pure $ Located (Location pos offset1 (offset2 - offset1)) node
+   return $ Located (Location pos offset1 (offset2 - offset1)) node
 
 withLoc :: Parser (Location -> a) -> Parser a
 withLoc p = do
@@ -29,7 +29,7 @@ withLoc p = do
    pos <- getSourcePos
    f <- p
    offset2 <- getOffset
-   pure $ f (Location pos offset1 (offset2 - offset1))
+   return $ f (Location pos offset1 (offset2 - offset1))
 
 lexeme :: Parser a -> Parser a
 lexeme = L.lexeme sc
@@ -50,9 +50,9 @@ endOfStmt = void $ symbol ";"
 pa <-> pb = do
    a <- observing $ try pa
    case a of
-      Right r   -> return r
+      Right r   -> pure r
       Left errA -> do
          b <- observing pb
          case b of
-            Right r   -> return r
+            Right r   -> pure r
             Left errB -> parseError (errA <> errB)

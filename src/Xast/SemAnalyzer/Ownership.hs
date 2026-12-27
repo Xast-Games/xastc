@@ -171,7 +171,7 @@ copyRequirement = \case
       Just (typeName, args) -> do
          copyability <- copyabilityOf typeName
          argRequirements <- mapM copyRequirement args
-         pure $ if copyability == NotCopyable then 
+         return $ if copyability == NotCopyable then 
             NeverCopyable
          else 
             mconcat argRequirements

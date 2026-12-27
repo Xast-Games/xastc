@@ -29,7 +29,7 @@ resolveNames (Program moduleDef@(ModuleDef _ moduleName _) imports stmts src) = 
          scope <- freshCheckedScope M.empty imports (concatMap patternVarLocs args)
          body' <- resolveExprAt scope imports body
          let args' = map (resolvePattern scope) args
-         pure $ StmtFunc (FnImpl (FuncImpl implLoc fnIdent args' body'))
+         return $ StmtFunc (FnImpl (FuncImpl implLoc fnIdent args' body'))
 
       StmtSystem (SysImpl (SystemImpl implLoc sysIdent entityPatterns maybeWith body)) -> do
          let entityPatternVars =
@@ -45,7 +45,7 @@ resolveNames (Program moduleDef@(ModuleDef _ moduleName _) imports stmts src) = 
              signatureEntities' = map Just signatureEntities ++ repeat Nothing
          let entityPatterns' = zipWith (resolveEntityPattern entScope signatureRetType) signatureEntities' entityPatterns
          let maybeWith' = fmap (map (resolvePattern withScope)) maybeWith
-         pure $ StmtSystem (SysImpl (SystemImpl implLoc sysIdent entityPatterns' maybeWith' body'))
+         return $ StmtSystem (SysImpl (SystemImpl implLoc sysIdent entityPatterns' maybeWith' body'))
 
       StmtSystem (SysDef systemDef) -> pure $ StmtSystem (SysDef systemDef)
 
@@ -55,7 +55,7 @@ resolveNames (Program moduleDef@(ModuleDef _ moduleName _) imports stmts src) = 
 
       StmtExtern externDef -> pure $ StmtExtern externDef
 
-   pure $ Program moduleDef imports stmts' src
+   return $ Program moduleDef imports stmts' src
 
 resolveDefImplMatches :: [Stmt Parsed] -> SemAnalyzer ()
 resolveDefImplMatches stmts = go stmts stmts
@@ -222,7 +222,7 @@ resolveExpr scope imports expr = case expr of
             Just (SymbolExternFn _ externId _) -> pure $ ExpVar (ResolvedInfo loc (Just (ResExternFunction externId))) Nothing name
             _                                  -> do
                errSem (SEUndefinedVar loc name)
-               pure $ ExpVar (ResolvedInfo loc Nothing) Nothing name
+               return $ ExpVar (ResolvedInfo loc Nothing) Nothing name
 
    ExpVar (ParsedInfo loc) (Just alias) name ->
       let hasAlias = \case
@@ -230,7 +230,7 @@ resolveExpr scope imports expr = case expr of
             _ -> False
       in if not $ any hasAlias imports then do
          errSem (SEUndefinedAlias (sourceName loc.pos) alias)
-         pure $ ExpVar (ResolvedInfo loc Nothing) (Just alias) name
+         return $ ExpVar (ResolvedInfo loc Nothing) (Just alias) name
       else do
          qualifiedSymbol <- lookupQualifiedSymbol imports alias name
          case qualifiedSymbol of
@@ -238,7 +238,7 @@ resolveExpr scope imports expr = case expr of
             Just (SymbolExternFn _ externId _) -> pure $ ExpVar (ResolvedInfo loc (Just (ResExternFunction externId))) (Just alias) name
             _                                  -> do
                errSem (SEUndefinedVar loc name)
-               pure $ ExpVar (ResolvedInfo loc Nothing) (Just alias) name
+               return $ ExpVar (ResolvedInfo loc Nothing) (Just alias) name
 
    ExpCon (ParsedInfo loc) Nothing name -> do
       currentModuleConstructor <- lookupCurrentConstructor name
@@ -247,7 +247,7 @@ resolveExpr scope imports expr = case expr of
          Just (SymbolCtor _ constructorId _) -> pure $ ExpCon (ResolvedInfo loc (Just (ResConstructor constructorId))) Nothing name
          _ -> do
             errSem (SEUndefinedCon loc name)
-            pure $ ExpCon (ResolvedInfo loc Nothing) Nothing name
+            return $ ExpCon (ResolvedInfo loc Nothing) Nothing name
 
    ExpCon (ParsedInfo loc) (Just alias) name ->
       let hasAlias = \case
@@ -255,14 +255,14 @@ resolveExpr scope imports expr = case expr of
             _ -> False
       in if not $ any hasAlias imports then do
          errSem (SEUndefinedAlias (sourceName loc.pos) alias)
-         pure $ ExpCon (ResolvedInfo loc Nothing) (Just alias) name
+         return $ ExpCon (ResolvedInfo loc Nothing) (Just alias) name
       else do
          qualifiedConstructor <- lookupQualifiedConstructor imports alias name
          case qualifiedConstructor of
             Just (SymbolCtor _ constructorId _) -> pure $ ExpCon (ResolvedInfo loc (Just (ResConstructor constructorId))) (Just alias) name
             _ -> do
                errSem (SEUndefinedCon loc name)
-               pure $ ExpCon (ResolvedInfo loc Nothing) (Just alias) name
+               return $ ExpCon (ResolvedInfo loc Nothing) (Just alias) name
 
    ExpTuple (ParsedInfo loc) expressions -> ExpTuple (ResolvedInfo loc Nothing) <$> mapM (resolveExprAt scope imports) expressions
 
@@ -274,49 +274,49 @@ resolveExpr scope imports expr = case expr of
       argScope <- freshCheckedScope scope imports (concatMap (patternVarLocs . (.pat)) args)
       body' <- resolveExprAt (M.union argScope scope) imports body
       let args' = map (\param -> LambdaParam param.mark (resolvePattern argScope param.pat)) args
-      pure $ ExpLambda (ResolvedInfo loc Nothing) (Lambda args' body')
+      return $ ExpLambda (ResolvedInfo loc Nothing) (Lambda args' body')
 
    ExpApp (ParsedInfo loc) lhs rhs -> do
       lhs' <- resolveExprAt scope imports lhs
       rhs' <- resolveExprAt scope imports rhs
-      pure $ ExpApp (ResolvedInfo loc Nothing) lhs' rhs'
+      return $ ExpApp (ResolvedInfo loc Nothing) lhs' rhs'
 
    ExpLetIn (ParsedInfo loc) (LetIn bindings body) -> do
       bindScope <- freshCheckedScope scope imports (concatMap (patternVarLocs . (.pat)) bindings)
       let scope' = M.union bindScope scope
       bindings' <- forM bindings $ \(Let pat value) -> do
          value' <- resolveExprAt scope' imports value
-         pure $ Let (resolvePattern bindScope pat) value'
+         return $ Let (resolvePattern bindScope pat) value'
       body' <- resolveExprAt scope' imports body
-      pure $ ExpLetIn (ResolvedInfo loc Nothing) (LetIn bindings' body')
+      return $ ExpLetIn (ResolvedInfo loc Nothing) (LetIn bindings' body')
 
    ExpIfThen (ParsedInfo loc) (IfThenElse condition thenBranch elseBranch) -> do
       condition' <- resolveExprAt scope imports condition
       thenBranch' <- resolveExprAt scope imports thenBranch
       elseBranch' <- resolveExprAt scope imports elseBranch
-      pure $ ExpIfThen (ResolvedInfo loc Nothing) (IfThenElse condition' thenBranch' elseBranch')
+      return $ ExpIfThen (ResolvedInfo loc Nothing) (IfThenElse condition' thenBranch' elseBranch')
 
    ExpMatch (ParsedInfo loc) (Match matchedExpr matchWings exhaustive) -> do
       matchedExpr' <- resolveExprAt scope imports matchedExpr
       matchWings' <- forM matchWings $ \(MatchWing pat branch) -> do
          patScope <- freshCheckedScope scope imports (patternVarLocs pat)
          branch' <- resolveExprAt (M.union patScope scope) imports branch
-         pure $ MatchWing (resolvePattern patScope pat) branch'
-      pure $ ExpMatch (ResolvedInfo loc Nothing) (Match matchedExpr' matchWings' exhaustive)
+         return $ MatchWing (resolvePattern patScope pat) branch'
+      return $ ExpMatch (ResolvedInfo loc Nothing) (Match matchedExpr' matchWings' exhaustive)
 
    ExpRecConstruct (ParsedInfo loc) (RecConstruct recordBinding recordCtor assigns) -> do
       assigns' <- forM assigns $ \(RecAssign field value) -> do
          value' <- resolveExprAt scope imports value
-         pure $ RecAssign field value'
-      pure $ ExpRecConstruct (ResolvedInfo loc Nothing) (RecConstruct recordBinding recordCtor assigns')
+         return $ RecAssign field value'
+      return $ ExpRecConstruct (ResolvedInfo loc Nothing) (RecConstruct recordBinding recordCtor assigns')
 
    ExpRecUpdate (ParsedInfo loc) (RecUpdate baseRecord assigns) -> do
       baseRecord' <- resolveExprAt scope imports baseRecord
       assigns' <- forM assigns $ \(RecAssign field value) -> do
          value' <- resolveExprAt scope imports value
-         pure $ RecAssign field value'
-      pure $ ExpRecUpdate (ResolvedInfo loc Nothing) (RecUpdate baseRecord' assigns')
+         return $ RecAssign field value'
+      return $ ExpRecUpdate (ResolvedInfo loc Nothing) (RecUpdate baseRecord' assigns')
 
    ExpVarGetter (ParsedInfo loc) baseExpr getter -> do
       baseExpr' <- resolveExprAt scope imports baseExpr
-      pure $ ExpVarGetter (ResolvedInfo loc Nothing) baseExpr' getter
+      return $ ExpVarGetter (ResolvedInfo loc Nothing) baseExpr' getter

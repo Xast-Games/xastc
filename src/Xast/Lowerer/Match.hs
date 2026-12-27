@@ -56,7 +56,7 @@ lowerMatchTo env resultType dest match = do
          }
 
    treeInstrs <- lowerTreeInto context initialState dest tree
-   pure (scrutInstrs ++ treeInstrs)
+   return (scrutInstrs ++ treeInstrs)
 
 -- | A tuple pattern with a pattern for each of the given number of elements.
 spreadsOver :: Int -> Pattern LivenessAnalyzed -> Bool
@@ -149,7 +149,7 @@ resolveOcc state occ = case M.lookup occ state.vals of
                , dst       = dst
                }
          let fieldValue = KirVar dst
-         pure (prefix ++ [instr], parentState { vals = M.insert occ fieldValue parentState.vals }, fieldValue)
+         return (prefix ++ [instr], parentState { vals = M.insert occ fieldValue parentState.vals }, fieldValue)
       _ -> unreachableWith ("occurrence has no known type: " ++ show occ)
 
 lowerTreeInto :: DTCtx -> OccState -> KirDest -> DecisionTree -> Lowerer [KirInstruct]
@@ -162,7 +162,7 @@ lowerTreeInto context state dest = \case
    -- undoubted match
    leaf@(DTLeaf {}) -> do
       branch <- lowerBranch context state leaf
-      pure $ case branch of
+      return $ case branch of
          Just found -> found.instructs ++ [KirStore context.ctxTy dest found.value]
          Nothing -> []
 
@@ -171,7 +171,7 @@ lowerTreeInto context state dest = \case
       (prefix, scrutState, _) <- resolveOcc state occ
       let armState = withConstructorFields occ constructor scrutState
       subInstrs <- lowerTreeInto context armState dest subTree
-      pure (prefix ++ subInstrs)
+      return (prefix ++ subInstrs)
 
    DTSwitch occ cases def -> do
       (prefix, scrutState, scrut) <- resolveOcc state occ
@@ -179,7 +179,7 @@ lowerTreeInto context state dest = \case
       armBranches <- forM cases $ \(constructor, subTree) -> do
          let armState = withConstructorFields occ constructor scrutState
          branch <- lowerBranch context armState subTree
-         pure (constructor, branch)
+         return (constructor, branch)
 
       fallback <- case def of
          Nothing -> pure Nothing
@@ -189,7 +189,7 @@ lowerTreeInto context state dest = \case
       let arms = [KirMatchArm { tag = constructor.tag, branch = armBranch } | (constructor, Just armBranch) <- armBranches]
       let exhaustive = isNothing def && all (isJust . snd) armBranches
 
-      pure (prefix ++ [KirMatch
+      return (prefix ++ [KirMatch
          { ty = context.ctxTy
          , scrutinee = scrut
          , arms = arms
@@ -226,13 +226,13 @@ lowerBranch context state = \case
    DTLeaf armIndex binds -> do
       (prefix, _, env') <- foldM bindOcc ([], state, context.ctxEnv) binds
       (instrs, val) <- lowerExpr env' (context.ctxBodies !! armIndex)
-      pure (Just KirBranch { instructs = prefix ++ instrs, value = val })
+      return (Just KirBranch { instructs = prefix ++ instrs, value = val })
 
    switch@(DTSwitch {}) -> do
       result <- freshKirLocalId
       instrs <- lowerTreeInto context state (DestLocal result) switch
-      pure (Just KirBranch { instructs = instrs, value = KirLocalRef result })
+      return (Just KirBranch { instructs = instrs, value = KirLocalRef result })
    where
       bindOcc (prefix, currentState, env) (localId, occ) = do
          (instrs, nextState, value) <- resolveOcc currentState occ
-         pure (prefix ++ instrs, nextState, M.insert localId value env)
+         return (prefix ++ instrs, nextState, M.insert localId value env)

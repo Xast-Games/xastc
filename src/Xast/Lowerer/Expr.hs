@@ -74,18 +74,18 @@ lowerExpr env expr = case expr of
                ExpCon calleeInfo _ ident -> lowerConstruct resultType calleeInfo ident argValues
                ExpVar calleeInfo _ ident -> lowerCall resultType calleeInfo ident argValues
                _ -> todoAt__ info.location.pos "calling anything but a named function"
-            pure (argInstrs ++ instrs, value)
+            return (argInstrs ++ instrs, value)
 
    ExpMatch info match -> do
       resultType <- monoType info.ty
       result <- freshKirLocalId
       instrs <- lowerMatchTo env resultType (DestLocal result) match
-      pure (instrs, KirLocalRef result)
+      return (instrs, KirLocalRef result)
 
    ExpLetIn _ letIn -> do
       (bindInstrs, env') <- lowerLetBindings env letIn.bindings
       (bodyInstrs, bodyVal) <- lowerExpr env' letIn.bindExpr
-      pure (bindInstrs ++ bodyInstrs, bodyVal)
+      return (bindInstrs ++ bodyInstrs, bodyVal)
 
    ExpVarGetter info tuple (GetTupleField index) -> lowerTupleElement env info tuple index
    ExpVarGetter info record (GetField field) -> lowerRecordField env info record field
@@ -110,7 +110,7 @@ shortCircuitOf :: Expr LivenessAnalyzed -> Lowerer (Maybe ShortCircuit)
 shortCircuitOf callee = case callee of
    ExpVar info _ _ -> do
       intrinsic <- lookupIntrinsic info.res
-      pure $ case intrinsic of
+      return $ case intrinsic of
          Just decl -> shortCircuitNamed decl.name.name
          Nothing   -> Nothing
    _ -> pure Nothing
@@ -218,7 +218,7 @@ readFieldOf info (baseInstructions, baseValue) ctorName fieldName = do
          , fieldName = fieldName
          , dst       = dst
          }
-   pure (baseInstructions ++ [readInstruction], KirVar dst)
+   return (baseInstructions ++ [readInstruction], KirVar dst)
 
 -- | The constructor of a type with one constructor, which is named like the type.
 ctorOfType :: Type -> CtorName
@@ -248,7 +248,7 @@ lowerTupleElement env info tuple index = do
                , fieldName = tupleFieldName index
                , dst       = dst
                }
-         pure (tupleInstructions ++ [readElement], KirVar dst)
+         return (tupleInstructions ++ [readElement], KirVar dst)
       -- a type with one positional constructor
       other -> readFieldOf info (tupleInstructions, tupleValue) (ctorOfType other) (tupleFieldName index)
 
@@ -287,7 +287,7 @@ lowerConstruct builtType info name fields = do
          , args = fields
          , dst  = dst
          }
-   pure ([construct], KirVar dst)
+   return ([construct], KirVar dst)
 
 -- | A function call, or an intrinsic call.
 lowerCall
@@ -303,7 +303,7 @@ lowerCall resultType info name args = do
       Just decl -> intrinsicCallee decl info resultType
       Nothing   -> functionCallee info.res name info.ty
    let call = KirCall resultType callee args (Just resultName)
-   pure ([call], KirVar resultName)
+   return ([call], KirVar resultName)
 
 -- | The name of a called function: prefixed with its declaring module, like
 --   its definition, and for a generic function, with its types here.
@@ -365,10 +365,10 @@ bindPatternTo
 bindPatternTo env val = \case
    PatVar info ident ->
       case info.res of
-         Just (ResLocal localId) -> return ([], M.insert localId val env)
+         Just (ResLocal localId) -> pure ([], M.insert localId val env)
          _ -> unreachableWith ("unresolved let binding " ++ show ident)
 
-   PatWildcard _ -> return ([], env)
+   PatWildcard _ -> pure ([], env)
 
    PatTuple _ [single] -> bindPatternTo env val single
    PatTuple _ subPatterns -> bindTuple env val subPatterns

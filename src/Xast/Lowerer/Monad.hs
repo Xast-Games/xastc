@@ -27,11 +27,11 @@ freshKirName = do
    state <- get
    let supply = state.nameSupply
    put state { nameSupply = supply + 1 }
-   pure $ KirName (pack ("t" <> show supply))
+   return $ KirName (pack ("t" <> show supply))
 
 freshKirLocalId :: Lowerer KirLocalId
 freshKirLocalId = do
    state <- get
    let supply = state.nameSupply
    put state { nameSupply = supply + 1 }
-   pure $ KirLocalId supply
+   return $ KirLocalId supply

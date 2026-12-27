@@ -69,7 +69,7 @@ data DumpOptions = DumpOptions
 runCheck :: ProjectOptions -> IO ExitCode
 runCheck options = report "Check" $ do
    analysis <- analyzeProject options
-   pure analysis.warningsCount
+   return analysis.warningsCount
 
 -- | @xastc build@: writes the generated C and checks it with a C compiler.
 runBuild :: BuildOptions -> IO ExitCode
@@ -80,7 +80,7 @@ runBuild options = report "Compilation" $ do
    liftIO $ writePrograms outputDirectory generated.programs
    forM_ options.compiler $ \compiler ->
       checkGeneratedCode compiler options.flecsDirectory outputDirectory generated.programs
-   pure analysis.warningsCount
+   return analysis.warningsCount
 
 -- | @xastc dump@: prints one stage of the compiler.
 runDump :: DumpOptions -> IO ExitCode
@@ -88,20 +88,20 @@ runDump options = report "Dump" $ case options.stage of
    DumpParsed -> do
       loaded <- loadProject options.project
       liftIO $ dumpModules options.module' (.moduleDef.name) loaded.programs
-      pure 0
+      return 0
    DumpDesugared -> do
       analysis <- analyzeProject options.project
       liftIO $ dumpModules options.module' (.moduleDef.name) analysis.progs
-      pure analysis.warningsCount
+      return analysis.warningsCount
    DumpKira -> do
       analysis <- analyzeProject options.project
       liftIO $ dumpModules options.module' (.moduleName) (generate analysis).kira
-      pure analysis.warningsCount
+      return analysis.warningsCount
    DumpC -> do
       analysis <- analyzeProject options.project
       let programs = (generate analysis).programs
       liftIO $ putStrLn $ debugPrograms (selectPrograms options.module' programs)
-      pure analysis.warningsCount
+      return analysis.warningsCount
 
 -- #### STAGES ####
 
@@ -116,7 +116,7 @@ loadProject options = do
    packages <- loadPackages options.stdDirectory options.directory
    packageOfModule <- liftEither (modulePackages packages)
    programs <- concat <$> mapM parsePackage packages
-   pure LoadedProject
+   return LoadedProject
       { packageOfModule = packageOfModule
       , programs        = map (withPrelude packageOfModule) programs
       }
@@ -196,7 +196,7 @@ includeLine program = "#include \"" <> program.path <> "\"\n"
 findFlecs :: Maybe FilePath -> IO (Maybe FilePath)
 findFlecs flecsOption = do
    fromEnvironment <- lookupEnv "XAST_FLECS"
-   pure (flecsOption <|> fromEnvironment)
+   return (flecsOption <|> fromEnvironment)
 
 -- | Prints each module, or only the one asked for.
 dumpModules :: Show a => Maybe Module -> (a -> Module) -> [a] -> IO ()
@@ -223,7 +223,7 @@ report what action = handle (notImplemented what) $ runExceptT action >>= \case
 
    Right 0 -> do
       print $ green $ bold (what <> " completed.")
-      pure ExitSuccess
+      return ExitSuccess
 
    Right warnings -> do
       putStrLn
@@ -231,7 +231,7 @@ report what action = handle (notImplemented what) $ runExceptT action >>= \case
          ++ show (yellow (bold ("with " <> show warnings <> " warnings")))
          ++ show (green (bold "."))
          )
-      pure ExitSuccess
+      return ExitSuccess
 
 -- | A feature that a stage does not support yet ends the command like any other error.
 notImplemented :: String -> NotImplemented -> IO ExitCode
@@ -246,4 +246,4 @@ reportFailure what errors = do
       ++ show (yellow (bold (show (length errors))))
       ++ show (red (bold " errors."))
       )
-   pure (ExitFailure 1)
+   return (ExitFailure 1)

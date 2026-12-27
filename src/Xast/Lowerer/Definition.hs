@@ -33,7 +33,7 @@ lowerSystem module' impl = do
 
    indexedBindings <- forM (zipWith mkBinding (map KirBindingId [0..]) rawBindings) $ \(bindingId, binding) -> do
       bindingType <- monoType binding.bindType
-      pure (bindingId, binding { bindType = bindingType })
+      return (bindingId, binding { bindType = bindingType })
    let env = M.fromList
          [ (localId, KirBindingRef bindingId)
          | (bindingId, (pattern', _)) <- zip (map fst indexedBindings) (map (\(EntPatBinding entityPattern access) -> (entityPattern, access)) rawBindings)
@@ -79,7 +79,7 @@ lowerFunction name impl = do
 
    params <- forM paramInfos $ \(_, ident, paramType) -> do
       monoParamType <- monoType paramType
-      pure KirParam { ty = monoParamType, name = KirName ident.inner }
+      return KirParam { ty = monoParamType, name = KirName ident.inner }
    let body = KirBlock { instructs = bodyInstrs, term = KirReturn (Just (KirLocalRef resultId)) }
 
    return KirFunction {..}
