@@ -25,7 +25,7 @@ import Xast.AST
 import Xast.Codegen.C.Pass (codegen)
 import Xast.Codegen.C.Pretty (debugPrograms, prettyProgram)
 import Xast.Codegen.C.Types (CProgram (..))
-import Xast.Error.Pretty (PrintError (printError), printWarnings)
+import Xast.Error.Pretty (Messages (..), MessageFormat (..), Status (..), ToDiagnostic (toDiagnostic), emit, finish, newMessages, printWarnings)
 import Xast.Error.Types (XastError (..))
 import Xast.Lowerer.EraseZero (eraseZeroSized, EraseResult (..))
 import Xast.Lowerer.Pass (lowerPrograms)
@@ -39,8 +39,9 @@ import Xast.Utils.Pretty
 
 -- | What every command needs to find a project.
 data ProjectOptions = ProjectOptions
-   { directory    :: FilePath        -- ^ the project, e.g. @examples/Shapes@
-   , stdDirectory :: Maybe FilePath  -- ^ @--std@
+   { directory     :: FilePath        -- ^ the project, e.g. @examples/Shapes@
+   , stdDirectory  :: Maybe FilePath  -- ^ @--std@
+   , messageFormat :: MessageFormat   -- ^ @--message-format@
    }
 
 data BuildOptions = BuildOptions
@@ -67,14 +68,14 @@ data DumpOptions = DumpOptions
 
 -- | @xastc check@: parses and analyzes the project.
 runCheck :: ProjectOptions -> IO ExitCode
-runCheck options = report "Check" $ do
-   analysis <- analyzeProject options
+runCheck options = report options.messageFormat "Check" $ \messages -> do
+   analysis <- analyzeProject messages options
    return analysis.warningsCount
 
 -- | @xastc build@: writes the generated C and checks it with a C compiler.
 runBuild :: BuildOptions -> IO ExitCode
-runBuild options = report "Compilation" $ do
-   analysis <- analyzeProject options.project
+runBuild options = report options.project.messageFormat "Compilation" $ \messages -> do
+   analysis <- analyzeProject messages options.project
    let generated = generate analysis
    let outputDirectory = fromMaybe (options.project.directory </> "build") options.outputDirectory
    liftIO $ writePrograms outputDirectory generated.programs
@@ -84,21 +85,21 @@ runBuild options = report "Compilation" $ do
 
 -- | @xastc dump@: prints one stage of the compiler.
 runDump :: DumpOptions -> IO ExitCode
-runDump options = report "Dump" $ case options.stage of
+runDump options = report options.project.messageFormat "Dump" $ \messages -> case options.stage of
    DumpParsed -> do
       loaded <- loadProject options.project
       liftIO $ dumpModules options.module' (.moduleDef.name) loaded.programs
       return 0
    DumpDesugared -> do
-      analysis <- analyzeProject options.project
+      analysis <- analyzeProject messages options.project
       liftIO $ dumpModules options.module' (.moduleDef.name) analysis.progs
       return analysis.warningsCount
    DumpKira -> do
-      analysis <- analyzeProject options.project
+      analysis <- analyzeProject messages options.project
       liftIO $ dumpModules options.module' (.moduleName) (generate analysis).kira
       return analysis.warningsCount
    DumpC -> do
-      analysis <- analyzeProject options.project
+      analysis <- analyzeProject messages options.project
       let programs = (generate analysis).programs
       liftIO $ putStrLn $ debugPrograms (selectPrograms options.module' programs)
       return analysis.warningsCount
@@ -121,11 +122,11 @@ loadProject options = do
       , programs        = map (withPrelude packageOfModule) programs
       }
 
-analyzeProject :: ProjectOptions -> ExceptT [XastError] IO AnalysisResult
-analyzeProject options = do
+analyzeProject :: Messages -> ProjectOptions -> ExceptT [XastError] IO AnalysisResult
+analyzeProject messages options = do
    loaded <- loadProject options
    -- FIXME: Target64 only
-   let analysis = fullAnalysis printWarnings ignoreSavedFile loaded.programs loaded.packageOfModule Target64
+   let analysis = fullAnalysis (printWarnings messages) ignoreSavedFile loaded.programs loaded.packageOfModule Target64
    result <- liftIO (runExceptT analysis)
    case result of
       Left errors    -> throwError (map XastSemAnalyzeError errors)
@@ -216,34 +217,45 @@ selectPrograms wanted programs = case wanted of
    Nothing      -> programs
    Just module' -> filter (\program -> program.path == moduleToPath module' ".h") programs
 
--- | Prints the errors or the success line, e.g. "Check completed with 2 warnings."
-report :: String -> ExceptT [XastError] IO Int -> IO ExitCode
-report what action = handle (notImplemented what) $ runExceptT action >>= \case
-   Left errors -> reportFailure what errors
+-- | Runs a command and prints how it ended: the success line, e.g. "Check completed
+--   with 2 warnings.", or the errors; for JSON, one object with everything it reported.
+report
+   :: MessageFormat
+   -> String                                         -- ^ the command, e.g. @Check@
+   -> (Messages -> ExceptT [XastError] IO Int)       -- ^ gives the number of warnings
+   -> IO ExitCode
+report format what action = do
+   messages <- newMessages format
+   handle (notImplemented messages what) $ runExceptT (action messages) >>= \case
+      Left errors -> reportFailure messages what errors
 
-   Right 0 -> do
-      print $ green $ bold (what <> " completed.")
-      return ExitSuccess
+      Right warnings -> do
+         when (format == TextMessages) (printSuccess what warnings)
+         finish messages Succeeded
+         return ExitSuccess
 
-   Right warnings -> do
-      putStrLn
-         (  show (green (bold (what <> " completed ")))
-         ++ show (yellow (bold ("with " <> show warnings <> " warnings")))
-         ++ show (green (bold "."))
-         )
-      return ExitSuccess
+printSuccess :: String -> Int -> IO ()
+printSuccess what = \case
+   0 -> print $ green $ bold (what <> " completed.")
+
+   warnings -> putStrLn
+      (  show (green (bold (what <> " completed ")))
+      ++ show (yellow (bold ("with " <> show warnings <> " warnings")))
+      ++ show (green (bold "."))
+      )
 
 -- | A feature that a stage does not support yet ends the command like any other error.
-notImplemented :: String -> NotImplemented -> IO ExitCode
-notImplemented what raised = reportFailure what
+notImplemented :: Messages -> String -> NotImplemented -> IO ExitCode
+notImplemented messages what raised = reportFailure messages what
    [ XastNotImplemented { feature = raised.feature, position = raised.position } ]
 
-reportFailure :: String -> [XastError] -> IO ExitCode
-reportFailure what errors = do
-   forM_ errors printError
-   putStrLn
+reportFailure :: Messages -> String -> [XastError] -> IO ExitCode
+reportFailure messages what errors = do
+   emit messages (foldMap toDiagnostic errors)
+   when (messages.format == TextMessages) $ putStrLn
       (  show (red (bold (what <> " failed with ")))
       ++ show (yellow (bold (show (length errors))))
       ++ show (red (bold " errors."))
       )
+   finish messages Failed
    return (ExitFailure 1)

@@ -97,16 +97,25 @@ codegenStruct td =
 codegenEnum :: KirTypeDef -> [CDecl]
 codegenEnum td =
    let name = td.name.text
+       storage = tagStorage (length td.ctors)
        variants = td.ctors
          |> map (\ctor -> ctor.name.inner)
 
    in [CEnumDef CEnumDefinition {..}]
+
+-- | The smallest unsigned integer that holds the given number of tags.
+tagStorage :: Int -> CType
+tagStorage count
+   | count <= 256   = CUByte
+   | count <= 65536 = CUShort
+   | otherwise      = CUInt
 
 codegenADT :: KirTypeDef -> [CDecl]
 codegenADT td =
    let tagName = tagEnumName td.name
        tagEnum = CEnumDef CEnumDefinition
          { name     = tagName
+         , storage  = tagStorage (length td.ctors)
          , variants = td.ctors |> map (\ctor -> ctor.name.inner)
          }
        payloadCtors = td.ctors |> filter carriesData

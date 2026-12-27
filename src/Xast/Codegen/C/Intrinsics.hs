@@ -98,8 +98,8 @@ isIntegralType = \case
 floatingTypeNames :: [TypeName]
 floatingTypeNames = [Ident "Float", Ident "Double"]
 
--- | Converts a C condition to Bool. Bool is an enum with True = 0, so the
---   condition's int can't be used directly.
+-- | Converts a C condition to Bool by its constructors, so the result does not
+--   depend on the order of @False@ and @True@ in @Std.Bool@.
 boolFromCondition
    :: Type   -- ^ the monomorphic Bool type, e.g. @Std_Bool_Bool@
    -> CExpr  -- ^ the C condition

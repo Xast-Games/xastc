@@ -116,6 +116,7 @@ xastc dump STAGE [DIR]       print one stage: parsed, desugared, kira or c  (-m 
 - [ ] Command line
   - [x] `check`, `build` and `dump`
   - [x] Errors and warnings with source spans and hints
+  - [x] `--message-format json`: one JSON object per command, its status and all its errors and warnings, for editors
   - [x] A feature that is not supported yet ends with a compile error, not a crash
   - [ ] `build` produces a program
   - [ ] `--report-costs`

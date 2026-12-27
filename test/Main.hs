@@ -2,6 +2,7 @@ module Main (main) where
    
 import qualified Codegen
 import qualified EraseZero
+import qualified Errors
 import qualified Lowerer
 import qualified Parser
 import qualified SemAnalyzer
@@ -22,4 +23,5 @@ tests = TestList
    , TestLabel "EraseZero"    EraseZero.tests
    , TestLabel "Lowerer"      Lowerer.tests
    , TestLabel "Codegen"      Codegen.tests
+   , TestLabel "Errors"       Errors.tests
    ]

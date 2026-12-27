@@ -11,6 +11,7 @@ import System.Exit (exitWith)
 
 import Xast.AST (Module)
 import Xast.Config (parseModule)
+import Xast.Error.Pretty (MessageFormat (..))
 import Xast.Pipeline
 
 data Command
@@ -49,6 +50,7 @@ projectOptions :: Parser ProjectOptions
 projectOptions = ProjectOptions
    <$> projectArgument
    <*> optional stdOption
+   <*> messageFormatOption
 
 buildOptions :: Parser BuildOptions
 buildOptions = BuildOptions
@@ -113,6 +115,14 @@ stageArgument = argument (eitherReader readStage)
    <> help "parsed, desugared, kira or c"
    )
 
+messageFormatOption :: Parser MessageFormat
+messageFormatOption = option (eitherReader readMessageFormat)
+   (  long "message-format"
+   <> metavar "FORMAT"
+   <> value TextMessages
+   <> help "How errors and warnings are printed: text, or json with one object per command (default: text)"
+   )
+
 moduleOption :: Parser Module
 moduleOption = option (eitherReader readModule)
    (  long "module"
@@ -128,6 +138,12 @@ readStage stage = case stage of
    "kira"      -> Right DumpKira
    "c"         -> Right DumpC
    other       -> Left ("unknown stage `" <> other <> "`, expected parsed, desugared, kira or c")
+
+readMessageFormat :: String -> Either String MessageFormat
+readMessageFormat format = case format of
+   "text" -> Right TextMessages
+   "json" -> Right JsonMessages
+   other  -> Left ("unknown message format `" <> other <> "`, expected text or json")
 
 -- | E.g. @Std.Option@.
 readModule :: String -> Either String Module

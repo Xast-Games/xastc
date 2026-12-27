@@ -2,12 +2,17 @@
 {-# OPTIONS_GHC -Wno-orphans #-}
 module Xast.Error.Pretty where
 
+import qualified Data.Aeson.Key as Key
+import qualified Data.ByteString.Lazy.Char8 as LazyBytes
 import qualified Xast.Utils.List as L
 
-import Control.Monad (forM_, unless)
+import Control.Monad (when)
+
+import Data.Aeson (encode, object, (.=))
+import Data.IORef (IORef, modifyIORef', newIORef, readIORef)
 
 import Data.List (intercalate)
-import Data.Text (Text, unpack, pack)
+import Data.Text (Text, unpack)
 import Data.Void (Void)
 
 import Error.Diagnose
@@ -25,26 +30,21 @@ instance HasHints Void String where
    hints :: Void -> [Note String]
    hints _ = []
 
-class PrintError a where
-   printError :: a -> IO ()
+-- | What an error or a warning reports, without printing it.
+class ToDiagnostic a where
+   toDiagnostic :: a -> Diagnostic Message
 
-instance PrintError XastError where
-   printError :: XastError -> IO ()
-   printError (XastSemAnalyzeError e) = printError e
-   printError (XastParseError bundle) = printError bundle
-   printError (XastFileNotFound file dir) = do
-      let msg = "File `" <> file <> "` not found in directory: " <> dir
-      let report = Err Nothing msg [] []
-      let diagnostic = addReport mempty report
-      printDiagnostic stdout WithUnicode (TabSize 4) defaultStyle diagnostic
+instance ToDiagnostic XastError where
+   toDiagnostic :: XastError -> Diagnostic Message
+   toDiagnostic (XastSemAnalyzeError e) = toDiagnostic e
+   toDiagnostic (XastParseError bundle) = toDiagnostic bundle
+   toDiagnostic (XastFileNotFound file dir) =
+      messageOnly ("File `" <> file <> "` not found in directory: " <> dir) []
 
-   printError (XastModuleNotFound module_ dir) = do
-      let msg = "Module `" <> show module_ <> "` not found at path: " <> dir <> "/" <> moduleToPath module_ ".xst"
-      let report = Err Nothing msg [] []
-      let diagnostic = addReport mempty report
-      printDiagnostic stdout WithUnicode (TabSize 4) defaultStyle diagnostic
+   toDiagnostic (XastModuleNotFound module_ dir) =
+      messageOnly ("Module `" <> show module_ <> "` not found at path: " <> dir <> "/" <> moduleToPath module_ ".xst") []
 
-   printError (XastModuleNameMismatch { location = loc, expected = expected, declared = declared }) =
+   toDiagnostic (XastModuleNameMismatch { location = loc, expected = expected, declared = declared }) =
       let Location pos _ len = loc
           filename = sourceName pos
           report = errReport
@@ -52,70 +52,66 @@ instance PrintError XastError where
             [ (toPosition pos len filename, This ("Expected `module " <> show expected <> "`")) ]
             [ Hint ("A module is named after its path under src/: rename it to `" <> show expected <> "` or move the file to " <> moduleToPath declared ".xst") ]
 
-      in printReportAt filename report
+      in diagnosticOf report
 
-   printError (XastStdNotFound directories) =
-      printMessage
+   toDiagnostic (XastStdNotFound directories) =
+      messageOnly
          ("Std not found, looked in: " <> intercalate ", " directories)
          [ Hint "Install it with scripts/install.sh, or pass --std DIR / set XAST_STD" ]
 
-   printError (XastCompilerNotFound compiler) =
-      printMessage
+   toDiagnostic (XastCompilerNotFound compiler) =
+      messageOnly
          ("C compiler `" <> compiler <> "` not found")
          [ Hint "Pass another one with --cc, or skip the check with --no-cc" ]
 
-   printError (XastGeneratedCodeRejected compiler outputDirectory) =
-      printMessage
+   toDiagnostic (XastGeneratedCodeRejected compiler outputDirectory) =
+      messageOnly
          ("`" <> compiler <> "` rejected the generated C in " <> outputDirectory <> " (see its output above)")
          [ Hint "If flecs.h is missing, pass --flecs DIR or set XAST_FLECS" ]
 
-   printError XastNotImplemented { feature, position } =
-      printMessage
+   toDiagnostic XastNotImplemented { feature, position } =
+      messageOnly
          ("Not implemented yet: " <> feature <> positionSuffix position)
          [ Hint "This is a limit of xastc, not a mistake in the program" ]
 
-   printError (XastPackageCycle packages) =
+   toDiagnostic (XastPackageCycle packages) =
       let path = intercalate " -> " (map unpack packages)
-      in printMessage ("Packages depend on each other: " <> path) []
+      in messageOnly ("Packages depend on each other: " <> path) []
 
-   printError (XastDuplicateModule module_ firstPackage secondPackage) =
+   toDiagnostic (XastDuplicateModule module_ firstPackage secondPackage) =
       let packageNames = "`" <> unpack firstPackage <> "` and `" <> unpack secondPackage <> "`"
-      in printMessage ("Module `" <> show module_ <> "` is declared in both packages " <> packageNames) []
+      in messageOnly ("Module `" <> show module_ <> "` is declared in both packages " <> packageNames) []
 
-   printError (XastTomlDecodeError file e) = do
-      let msg = pack (show (yellow (file <> ": "))) <> prettyTomlDecodeError e
-      let report = Err Nothing msg [] []
-      let diagnostic = addReport mempty report
-      printDiagnostic stdout WithUnicode (TabSize 4) defaultStyle diagnostic
+   toDiagnostic (XastTomlDecodeError file e) =
+      messageOnly (show (yellow (file <> ": ")) <> unpack (prettyTomlDecodeError e)) []
 
-instance PrintError (ParseErrorBundle Text Void) where
-   printError :: ParseErrorBundle Text Void -> IO ()
-   printError bundle = do
+instance ToDiagnostic (ParseErrorBundle Text Void) where
+   toDiagnostic :: ParseErrorBundle Text Void -> Diagnostic Message
+   toDiagnostic bundle =
       let diagnostic = errorDiagnosticFromBundle Nothing "Parsing error" Nothing bundle
           filename = sourceName . pstateSourcePos . bundlePosState $ bundle
           sourceText = unpack . pstateInput . bundlePosState $ bundle
-          diagnosticWithFile = addFile diagnostic filename sourceText
-      printDiagnostic stdout WithUnicode (TabSize 4) defaultStyle diagnosticWithFile
+      in addFile diagnostic filename sourceText
 
-instance PrintError SemError where
-   printError :: SemError -> IO ()
-   printError (SEImportError details) = printError details
-   printError (SERedeclarationError details) = printError details
-   printError (SEModifierError details) = printError details
-   printError (SEShadowingError details) = printError details
-   printError (SEUndefinedError details) = printError details
-   printError (SEDefinitionError details) = printError details
-   printError (SETypeCheckError details) = printError details
-   printError (SEOwnershipError details) = printError details
-   printError (SENotImplemented loc feature) =
+instance ToDiagnostic SemError where
+   toDiagnostic :: SemError -> Diagnostic Message
+   toDiagnostic (SEImportError details) = toDiagnostic details
+   toDiagnostic (SERedeclarationError details) = toDiagnostic details
+   toDiagnostic (SEModifierError details) = toDiagnostic details
+   toDiagnostic (SEShadowingError details) = toDiagnostic details
+   toDiagnostic (SEUndefinedError details) = toDiagnostic details
+   toDiagnostic (SEDefinitionError details) = toDiagnostic details
+   toDiagnostic (SETypeCheckError details) = toDiagnostic details
+   toDiagnostic (SEOwnershipError details) = toDiagnostic details
+   toDiagnostic (SENotImplemented loc feature) =
       modifierReport loc
          ("Not implemented yet: " <> feature)
          "The compiler does not support this yet"
          (Just "This is a limit of xastc, not a mistake in the program")
 
-instance PrintError ImportError where
-   printError :: ImportError -> IO ()
-   printError (SESelfImportError module_ from to) =
+instance ToDiagnostic ImportError where
+   toDiagnostic :: ImportError -> Diagnostic Message
+   toDiagnostic (SESelfImportError module_ from to) =
       let Location fromPos _ fromLen = from
           Location toPos _ toLen = to
           filename = sourceName fromPos
@@ -126,9 +122,9 @@ instance PrintError ImportError where
             ]
             [Hint "A module cannot import itself. Remove this import statement."]
 
-      in printReportAt filename report
+      in diagnosticOf report
 
-   printError (SECyclicImportError modules loc) =
+   toDiagnostic (SECyclicImportError modules loc) =
       let Location pos _ len = loc
           filename = sourceName pos
           cycleT = show $ red $ bold $ intercalate " ─▶ " (map show modules)
@@ -137,9 +133,9 @@ instance PrintError ImportError where
             [ (toPosition pos len filename, Where "Module is defined here") ]
             []
 
-     in printReportAt filename report
+     in diagnosticOf report
 
-   printError (SEMissingModule module_ loc) =
+   toDiagnostic (SEMissingModule module_ loc) =
       let Location pos _ len = loc
           filename = sourceName pos
           report = errReport
@@ -147,9 +143,9 @@ instance PrintError ImportError where
             [ (toPosition pos len filename, This "Imported module does not exist") ]
             []
 
-      in printReportAt filename report
+      in diagnosticOf report
 
-   printError (SEMissingImports module_ loc ids) =
+   toDiagnostic (SEMissingImports module_ loc ids) =
       let Location pos _ len = loc
           filename = sourceName pos
           report = errReport
@@ -159,9 +155,9 @@ instance PrintError ImportError where
             [(toPosition pos len filename, This "This import contains missing symbols")]
             []
 
-      in printReportAt filename report
+      in diagnosticOf report
 
-   printError (SEPrivateImports module_ loc ids) =
+   toDiagnostic (SEPrivateImports module_ loc ids) =
       let Location pos _ len = loc
           filename = sourceName pos
           imports = intercalate ", " (map show ids)
@@ -172,9 +168,9 @@ instance PrintError ImportError where
             [(toPosition pos len filename, This "This import contains private symbols")]
             [Hint ("Add " <> imports <> " to the list of exported symbols of module " <> show (blue (bold (show module_))))]
 
-      in printReportAt filename report
+      in diagnosticOf report
 
-   printError (SEInvalidExport module_ loc ids) =
+   toDiagnostic (SEInvalidExport module_ loc ids) =
       let Location pos _ len = loc
           filename = sourceName pos
           report = errReport
@@ -184,9 +180,9 @@ instance PrintError ImportError where
             [(toPosition pos len filename, This "This export is invalid")]
             []
 
-      in printReportAt filename report
+      in diagnosticOf report
 
-   printError (SEExportedCtorAlone loc ctor typeName) =
+   toDiagnostic (SEExportedCtorAlone loc ctor typeName) =
       let Location pos _ len = loc
           filename = sourceName pos
           report = errReport
@@ -194,9 +190,9 @@ instance PrintError ImportError where
             [(toPosition pos len filename, This "Constructors are exported through their type")]
             [Hint ("Write " <> show (green (show typeName <> "(" <> show ctor <> ")")) <> ", or " <> show (green (show typeName <> "(..)")) <> " for every constructor.")]
 
-      in printReportAt filename report
+      in diagnosticOf report
 
-   printError (SEInvalidExportMembers loc typeName members) =
+   toDiagnostic (SEInvalidExportMembers loc typeName members) =
       let Location pos _ len = loc
           filename = sourceName pos
           report = errReport
@@ -205,9 +201,9 @@ instance PrintError ImportError where
             [(toPosition pos len filename, This "This export is invalid")]
             []
 
-      in printReportAt filename report
+      in diagnosticOf report
 
-   printError (SEAmbiguousAlias alias locA locB) =
+   toDiagnostic (SEAmbiguousAlias alias locA locB) =
       let Location posA _ lenA = locA
           Location posB _ lenB = locB
           filename = sourceName posA
@@ -218,9 +214,9 @@ instance PrintError ImportError where
             ]
             []
 
-      in printReportAt filename report
+      in diagnosticOf report
 
-   printError (SEAmbiguousImport ident locA locB) =
+   toDiagnostic (SEAmbiguousImport ident locA locB) =
       let Location posA _ lenA = locA
           Location posB _ lenB = locB
           filename = sourceName posA
@@ -231,9 +227,9 @@ instance PrintError ImportError where
             ]
             [ Hint "Use module qualification to disambiguate" ]
 
-      in printReportAt filename report
+      in diagnosticOf report
 
-   printError (SEImportDeclConflict ident impLoc declLoc) =
+   toDiagnostic (SEImportDeclConflict ident impLoc declLoc) =
       let Location posImp _ lenImp = impLoc
           Location posDecl _ lenDecl = declLoc
           filename = sourceName posImp
@@ -244,26 +240,26 @@ instance PrintError ImportError where
             ]
             [ Hint "Rename the local declaration or use qualified imports" ]
 
-      in printReportAt filename report
+      in diagnosticOf report
 
-instance PrintError RedeclarationError where
-   printError :: RedeclarationError -> IO ()
-   printError (SETypeRedeclaration ident oldLoc newLoc) =
+instance ToDiagnostic RedeclarationError where
+   toDiagnostic :: RedeclarationError -> Diagnostic Message
+   toDiagnostic (SETypeRedeclaration ident oldLoc newLoc) =
       redeclarationError "Type" ident oldLoc newLoc
 
-   printError (SEFnRedeclaration ident oldLoc newLoc) =
+   toDiagnostic (SEFnRedeclaration ident oldLoc newLoc) =
       redeclarationError "Function" ident oldLoc newLoc
 
-   printError (SEExternFnRedeclaration ident oldLoc newLoc) =
+   toDiagnostic (SEExternFnRedeclaration ident oldLoc newLoc) =
       redeclarationError "Extern function" ident oldLoc newLoc
 
-   printError (SEExternTypeRedeclaration ident oldLoc newLoc) =
+   toDiagnostic (SEExternTypeRedeclaration ident oldLoc newLoc) =
       redeclarationError "Extern type" ident oldLoc newLoc
 
-   printError (SESystemRedeclaration ident oldLoc newLoc) =
+   toDiagnostic (SESystemRedeclaration ident oldLoc newLoc) =
       redeclarationError "System" ident oldLoc newLoc
 
-   printError (SECtorRedeclaration ident oldLoc newLoc) =
+   toDiagnostic (SECtorRedeclaration ident oldLoc newLoc) =
       let Location posOld _ lenOld = oldLoc
           Location posNew _ lenNew = newLoc
           filename = sourceName posNew
@@ -274,11 +270,11 @@ instance PrintError RedeclarationError where
             ]
             []
 
-      in printReportAt filename report
+      in diagnosticOf report
 
-instance PrintError ModifierError where
-   printError :: ModifierError -> IO ()
-   printError (SEInvalidTagType loc typeName) =
+instance ToDiagnostic ModifierError where
+   toDiagnostic :: ModifierError -> Diagnostic Message
+   toDiagnostic (SEInvalidTagType loc typeName) =
       let Location pos _ len = loc
           filename = sourceName pos
           report = errReport
@@ -286,27 +282,27 @@ instance PrintError ModifierError where
             [ (toPosition pos len filename, This "Tag type must be a plain marker") ]
             [ Hint ("A tag has no type parameters and a single constructor without fields, e.g. `@Tag type " <> show typeName <> " = " <> show typeName <> ";`") ]
 
-      in printReportAt filename report
+      in diagnosticOf report
 
-   printError (SEPodWithDrop loc typeName) =
+   toDiagnostic (SEPodWithDrop loc typeName) =
       modifierReport loc
          ("Type " <> show (blue (show typeName)) <> " cannot be both @Pod and @Drop")
          "A type that frees something owns it, so a bit copy would give it two owners"
          (Just "Remove @Pod and name a copy function: @Copyable(fn)")
 
-   printError (SECopyableWithDrop loc typeName) =
+   toDiagnostic (SECopyableWithDrop loc typeName) =
       modifierReport loc
          ("Type " <> show (blue (show typeName)) <> " has @Drop, so @Copyable needs a copy function")
          "Copying its fields would give two owners of what it frees"
          (Just "Write @Copyable(fn), where fn : fn(T) -> T makes a real copy")
 
-   printError (SECopyableExtern loc typeName) =
+   toDiagnostic (SECopyableExtern loc typeName) =
       modifierReport loc
          ("Extern type " <> show (blue (show typeName)) <> " cannot be copied field by field")
          "Its fields are not known"
          (Just "Write @Copyable(fn) with a function that copies it, or @Pod if a bit copy is a copy")
 
-   printError (SEInvalidPod loc typeName problem) =
+   toDiagnostic (SEInvalidPod loc typeName problem) =
       let reason = case problem of
             PodGeneric             -> "It has type parameters"
             PodSumWithFields       -> "It has several constructors, and some have fields"
@@ -317,31 +313,31 @@ instance PrintError ModifierError where
          reason
          (Just "@Pod is for a product of numbers and other @Pod types, or an enum of constructors without fields")
 
-   printError (SENotCopyableField loc typeName fieldType) =
+   toDiagnostic (SENotCopyableField loc typeName fieldType) =
       modifierReport loc
          ("Type " <> show (blue (show typeName)) <> " cannot be @Copyable")
          ("Field of type " <> typename fieldType <> " is not copyable")
          (Just "Mark the field's type @Copyable or @Pod, or name a copy function: @Copyable(fn)")
 
-   printError (SEUnknownOwnershipFunction loc typeName functionName) =
+   toDiagnostic (SEUnknownOwnershipFunction loc typeName functionName) =
       modifierReport loc
          ("Function " <> show (blue (show functionName)) <> " named by " <> show (blue (show typeName)) <> " is not declared")
          "Not found in this module"
          Nothing
 
-   printError (SECopyFunctionSignature loc functionName copiedType) =
+   toDiagnostic (SECopyFunctionSignature loc functionName copiedType) =
       modifierReport loc
          ("Copy function " <> show (blue (show functionName)) <> " has the wrong signature")
          ("Expected fn(" <> typename copiedType <> ") -> " <> typename copiedType)
          Nothing
 
-   printError (SEDropFunctionSignature loc functionName droppedType) =
+   toDiagnostic (SEDropFunctionSignature loc functionName droppedType) =
       modifierReport loc
          ("Drop function " <> show (blue (show functionName)) <> " has the wrong signature")
          ("Expected fn(*" <> typename droppedType <> ") -> ()")
          (Just "A drop function takes the value it destroys")
 
-   printError (SEUnknownIntrinsic loc name) =
+   toDiagnostic (SEUnknownIntrinsic loc name) =
       let Location pos _ len = loc
           filename = sourceName pos
           report = errReport
@@ -349,9 +345,9 @@ instance PrintError ModifierError where
             [ (toPosition pos len filename, This "Marked @Intrinsic here") ]
             [ Hint "Only functions the compiler defines itself can be @Intrinsic; otherwise declare it as a plain extern function" ]
 
-      in printReportAt filename report
+      in diagnosticOf report
 
-   printError (SEIntrinsicOutsideStd loc name) =
+   toDiagnostic (SEIntrinsicOutsideStd loc name) =
       let Location pos _ len = loc
           filename = sourceName pos
           report = errReport
@@ -359,9 +355,9 @@ instance PrintError ModifierError where
             [ (toPosition pos len filename, This "Marked @Intrinsic here") ]
             [ Hint "Declare it as a plain extern function" ]
 
-      in printReportAt filename report
+      in diagnosticOf report
 
-   printError (SEIntrinsicArityMismatch loc name expected actual) =
+   toDiagnostic (SEIntrinsicArityMismatch loc name expected actual) =
       let Location pos _ len = loc
           filename = sourceName pos
           report = errReport
@@ -371,19 +367,19 @@ instance PrintError ModifierError where
             [ (toPosition pos len filename, This "Declared with the wrong number of parameters") ]
             []
 
-      in printReportAt filename report
+      in diagnosticOf report
 
-instance PrintError ShadowingError where
-   printError :: ShadowingError -> IO ()
-   printError (SEDuplicateBinding ident oldLoc newLoc) =
+instance ToDiagnostic ShadowingError where
+   toDiagnostic :: ShadowingError -> Diagnostic Message
+   toDiagnostic (SEDuplicateBinding ident oldLoc newLoc) =
       redeclarationError "Binding" ident oldLoc newLoc
 
-   printError (SEShadowedBinding ident outerLoc newLoc) =
+   toDiagnostic (SEShadowedBinding ident outerLoc newLoc) =
       shadowingError ident outerLoc newLoc
 
-instance PrintError UndefinedError where
-   printError :: UndefinedError -> IO ()
-   printError (SEUndefinedVar loc ident) =
+instance ToDiagnostic UndefinedError where
+   toDiagnostic :: UndefinedError -> Diagnostic Message
+   toDiagnostic (SEUndefinedVar loc ident) =
       let Location pos _ len = loc
           filename = sourceName pos
           report = errReport
@@ -391,9 +387,9 @@ instance PrintError UndefinedError where
             [ (toPosition pos len filename, This "Not found in local/module/import scope") ]
             []
 
-      in printReportAt filename report
+      in diagnosticOf report
 
-   printError (SEUndefinedCon loc ident) =
+   toDiagnostic (SEUndefinedCon loc ident) =
       let Location pos _ len = loc
           filename = sourceName pos
           report = errReport
@@ -401,9 +397,9 @@ instance PrintError UndefinedError where
             [ (toPosition pos len filename, This "Constructor is not in scope") ]
             []
 
-      in printReportAt filename report
+      in diagnosticOf report
 
-   printError (SEUndefinedType loc ident) =
+   toDiagnostic (SEUndefinedType loc ident) =
       let Location pos _ len = loc
           filename = sourceName pos
           report = errReport
@@ -411,19 +407,19 @@ instance PrintError UndefinedError where
             [ (toPosition pos len filename, This "Not declared in this module or brought in by an import") ]
             []
 
-      in printReportAt filename report
+      in diagnosticOf report
 
-   printError (SEUndefinedAlias filename alias) =
+   toDiagnostic (SEUndefinedAlias _ alias) =
       let report = errReport
             ("Undefined module alias: " <> show (blue (show alias)))
             []
             [Hint "Add `use Module as Alias` or use an existing alias"]
 
-      in printReportAt filename report
+      in diagnosticOf report
 
-instance PrintError OwnershipError where
-   printError :: OwnershipError -> IO ()
-   printError (SESecondNameNotCopyable loc kind cause valueType) =
+instance ToDiagnostic OwnershipError where
+   toDiagnostic :: OwnershipError -> Diagnostic Message
+   toDiagnostic (SESecondNameNotCopyable loc kind cause valueType) =
       let Location pos _ len = loc
           filename = sourceName pos
           useMarker = (toPosition pos len filename, This (secondNameText kind))
@@ -441,9 +437,9 @@ instance PrintError OwnershipError where
             (laterMarkers <> [useMarker])
             [Hint hint]
 
-      in printReportAt filename report
+      in diagnosticOf report
 
-   printError (SEHandBackBroken loc function resultType problem) =
+   toDiagnostic (SEHandBackBroken loc function resultType problem) =
       let Location pos _ len = loc
           filename = sourceName pos
           marker = case problem of
@@ -461,11 +457,11 @@ instance PrintError OwnershipError where
                      <> "To return a new value, write the result as `" <> typename resultType <> "`" )
             ]
 
-      in printReportAt filename report
+      in diagnosticOf report
 
-instance PrintError DefinitionError where
-   printError :: DefinitionError -> IO ()
-   printError (SEIntrinsicTypeOutsideStd loc kind) =
+instance ToDiagnostic DefinitionError where
+   toDiagnostic :: DefinitionError -> Diagnostic Message
+   toDiagnostic (SEIntrinsicTypeOutsideStd loc kind) =
       let Location pos _ len = loc
           filename = sourceName pos
           report = errReport
@@ -473,9 +469,9 @@ instance PrintError DefinitionError where
             [ (toPosition pos len filename, This "Used here") ]
             [ Hint "Use a concrete type, e.g. `Int`, or a generic" ]
 
-      in printReportAt filename report
+      in diagnosticOf report
 
-   printError (SEHandedBackWithoutTake loc resultType) =
+   toDiagnostic (SEHandedBackWithoutTake loc resultType) =
       let Location pos _ len = loc
           filename = sourceName pos
           report = errReport
@@ -483,9 +479,9 @@ instance PrintError DefinitionError where
             [ (toPosition pos len filename, This "There is no `*` parameter of this type") ]
             [ Hint ("A `*` result returns a `*` parameter to the caller. Take one with `*" <> typename resultType <> "`, or return a new value: `" <> typename resultType <> "`") ]
 
-      in printReportAt filename report
+      in diagnosticOf report
 
-   printError (SEMissingFnDef loc ident) =
+   toDiagnostic (SEMissingFnDef loc ident) =
       let Location pos _ len = loc
           filename = sourceName pos
           report = errReport
@@ -493,9 +489,9 @@ instance PrintError DefinitionError where
             [(toPosition pos len filename, This "No matching function declaration found")]
             [Hint "Add a function declaration for this implementation"]
 
-      in printReportAt filename report
+      in diagnosticOf report
 
-   printError (SEExtraFnDef loc ident others) =
+   toDiagnostic (SEExtraFnDef loc ident others) =
       let Location pos _ len = loc
           filename = sourceName pos
           report = errReport
@@ -505,9 +501,9 @@ instance PrintError DefinitionError where
             )
             []
 
-      in printReportAt filename report
+      in diagnosticOf report
 
-   printError (SEMissingFnImpls loc ident) =
+   toDiagnostic (SEMissingFnImpls loc ident) =
       let Location pos _ len = loc
           filename = sourceName pos
           report = errReport
@@ -515,9 +511,9 @@ instance PrintError DefinitionError where
             [(toPosition pos len filename, This "Declared here but never implemented")]
             [Hint "Add an implementation for this function"]
 
-      in printReportAt filename report
+      in diagnosticOf report
 
-   printError (SEMissingSystemDef loc ident) =
+   toDiagnostic (SEMissingSystemDef loc ident) =
       let Location pos _ len = loc
           filename = sourceName pos
           report = errReport
@@ -525,9 +521,9 @@ instance PrintError DefinitionError where
             [(toPosition pos len filename, This "No matching system declaration found")]
             [Hint "Add a system declaration for this implementation"]
 
-      in printReportAt filename report
+      in diagnosticOf report
 
-   printError (SEExtraSystemDef loc ident others) =
+   toDiagnostic (SEExtraSystemDef loc ident others) =
       let Location pos _ len = loc
           filename = sourceName pos
           report = errReport
@@ -537,9 +533,9 @@ instance PrintError DefinitionError where
             )
             []
 
-      in printReportAt filename report
+      in diagnosticOf report
 
-   printError (SEMissingSystemImpls loc ident) =
+   toDiagnostic (SEMissingSystemImpls loc ident) =
       let Location pos _ len = loc
           filename = sourceName pos
           report = errReport
@@ -547,11 +543,11 @@ instance PrintError DefinitionError where
             [(toPosition pos len filename, This "Declared here but never implemented")]
             [Hint "Add an implementation for this system"]
 
-      in printReportAt filename report
+      in diagnosticOf report
 
-instance PrintError TypeCheckError where
-   printError :: TypeCheckError -> IO ()
-   printError (SEIntegerOutOfBounds loc kind value (low, high)) =
+instance ToDiagnostic TypeCheckError where
+   toDiagnostic :: TypeCheckError -> Diagnostic Message
+   toDiagnostic (SEIntegerOutOfBounds loc kind value (low, high)) =
       let Location pos _ len = loc
           filename = sourceName pos
           report = errReport
@@ -565,9 +561,9 @@ instance PrintError TypeCheckError where
             ]
             []
 
-      in printReportAt filename report
+      in diagnosticOf report
 
-   printError (SETypeError loc expected actual) =
+   toDiagnostic (SETypeError loc expected actual) =
       let Location pos _ len = loc
           filename = sourceName pos
           report = errReport
@@ -577,9 +573,9 @@ instance PrintError TypeCheckError where
             [(toPosition pos len filename, This "This expression has the wrong type")]
             []
 
-      in printReportAt filename report
+      in diagnosticOf report
 
-   printError (SEListElementTypeMismatch locA tyA locB tyB) =
+   toDiagnostic (SEListElementTypeMismatch locA tyA locB tyB) =
       let Location posA _ lenA = locA
           Location posB _ lenB = locB
           filename = sourceName posA
@@ -590,9 +586,9 @@ instance PrintError TypeCheckError where
             ]
             []
 
-      in printReportAt filename report
+      in diagnosticOf report
 
-   printError (SEThenElseTypeMismatch locThen tyThen locElse tyElse) =
+   toDiagnostic (SEThenElseTypeMismatch locThen tyThen locElse tyElse) =
       let Location posThen _ lenThen = locThen
           Location posElse _ lenElse = locElse
           filename = sourceName posThen
@@ -603,9 +599,9 @@ instance PrintError TypeCheckError where
             ]
             []
 
-      in printReportAt filename report
+      in diagnosticOf report
 
-   printError (SEInfiniteType loc tyVar ty) =
+   toDiagnostic (SEInfiniteType loc tyVar ty) =
       let Location pos _ len = loc
           filename = sourceName pos
           report = errReport
@@ -613,9 +609,9 @@ instance PrintError TypeCheckError where
             [(toPosition pos len filename, This "Infinite type detected here")]
             [Hint "Check for a self-referencing definition"]
 
-      in printReportAt filename report
+      in diagnosticOf report
 
-   printError (SEUnsatisfiedConstraint loc constraint origin actual) =
+   toDiagnostic (SEUnsatisfiedConstraint loc constraint origin actual) =
       let Location pos _ len = loc
           Location originPos _ originLen = origin
           filename = sourceName pos
@@ -627,9 +623,9 @@ instance PrintError TypeCheckError where
             markers
             [Note (constraintTypesNote constraint)]
 
-      in printReportAt filename report
+      in diagnosticOf report
 
-   printError (SEAmbiguousConstraint loc constraint) =
+   toDiagnostic (SEAmbiguousConstraint loc constraint) =
       let Location pos _ len = loc
           filename = sourceName pos
           report = errReport
@@ -637,9 +633,9 @@ instance PrintError TypeCheckError where
             [(toPosition pos len filename, This "The type of this expression is never fixed")]
             [Hint "Use the value with a concrete type, e.g. pass it to a function taking `Int`"]
 
-      in printReportAt filename report
+      in diagnosticOf report
 
-   printError (SETooManyArgs loc ty) =
+   toDiagnostic (SETooManyArgs loc ty) =
       let Location pos _ len = loc
           filename = sourceName pos
           report = errReport
@@ -647,9 +643,9 @@ instance PrintError TypeCheckError where
             [(toPosition pos len filename, This "Extra argument(s) here")]
             []
 
-      in printReportAt filename report
+      in diagnosticOf report
 
-   printError (SENotAFunction loc ty) =
+   toDiagnostic (SENotAFunction loc ty) =
       let Location pos _ len = loc
           filename = sourceName pos
           report = errReport
@@ -657,9 +653,9 @@ instance PrintError TypeCheckError where
             [(toPosition pos len filename, This "This value is not a function")]
             []
 
-      in printReportAt filename report
+      in diagnosticOf report
 
-   printError (SECtorArityMismatch loc ident expected actual) =
+   toDiagnostic (SECtorArityMismatch loc ident expected actual) =
       let Location pos _ len = loc
           filename = sourceName pos
           report = errReport
@@ -669,9 +665,9 @@ instance PrintError TypeCheckError where
             [(toPosition pos len filename, This "Called with the wrong number of arguments")]
             []
 
-      in printReportAt filename report
+      in diagnosticOf report
 
-   printError (SEFnArityMismatch loc ident expected actual) =
+   toDiagnostic (SEFnArityMismatch loc ident expected actual) =
       let Location pos _ len = loc
           filename = sourceName pos
           report = errReport
@@ -681,9 +677,9 @@ instance PrintError TypeCheckError where
             [ (toPosition pos len filename, This "Called/implemented with the wrong number of arguments") ]
             []
 
-      in printReportAt filename report
+      in diagnosticOf report
 
-   printError (SESystemArityMismatch loc ident expected actual) =
+   toDiagnostic (SESystemArityMismatch loc ident expected actual) =
       let Location pos _ len = loc
           filename = sourceName pos
           report = errReport
@@ -693,9 +689,9 @@ instance PrintError TypeCheckError where
             [ (toPosition pos len filename, This "Wrong number of patterns") ]
             []
 
-      in printReportAt filename report
+      in diagnosticOf report
 
-   printError (SEUnknownField loc con fld) =
+   toDiagnostic (SEUnknownField loc con fld) =
       let Location pos _ len = loc
           filename = sourceName pos
           report = errReport
@@ -703,9 +699,9 @@ instance PrintError TypeCheckError where
             [ (toPosition pos len filename, This "Unknown field") ]
             []
 
-      in printReportAt filename report
+      in diagnosticOf report
 
-   printError (SEMissingFields loc con fields) =
+   toDiagnostic (SEMissingFields loc con fields) =
       let Location pos _ len = loc
           filename = sourceName pos
           fieldsList = intercalate ", " (map show fields)
@@ -714,9 +710,9 @@ instance PrintError TypeCheckError where
             [ (toPosition pos len filename, This "Missing fields") ]
             [ Hint "Every field of a record must be given when it is built; to change a few fields of an existing record, use an update: `record { field = value }`" ]
 
-      in printReportAt filename report
+      in diagnosticOf report
 
-   printError (SEDuplicateField loc con fld) =
+   toDiagnostic (SEDuplicateField loc con fld) =
       let Location pos _ len = loc
           filename = sourceName pos
           report = errReport
@@ -724,9 +720,9 @@ instance PrintError TypeCheckError where
             [ (toPosition pos len filename, This "Repeated field") ]
             []
 
-      in printReportAt filename report
+      in diagnosticOf report
 
-   printError (SEHiddenField loc typeName fld) =
+   toDiagnostic (SEHiddenField loc typeName fld) =
       let Location pos _ len = loc
           filename = sourceName pos
           moduleText = maybe "its module" show typeName.moduleName
@@ -735,9 +731,9 @@ instance PrintError TypeCheckError where
             [ (toPosition pos len filename, This "Hidden field") ]
             [ Hint ("Use the functions of " <> moduleText <> ", or export the field there: " <> show typeName.name <> "(" <> show fld <> ")") ]
 
-      in printReportAt filename report
+      in diagnosticOf report
 
-   printError (SEHiddenPositionalField loc typeName index) =
+   toDiagnostic (SEHiddenPositionalField loc typeName index) =
       let Location pos _ len = loc
           filename = sourceName pos
           moduleText = maybe "its module" show typeName.moduleName
@@ -746,9 +742,9 @@ instance PrintError TypeCheckError where
             [ (toPosition pos len filename, This "Hidden constructor") ]
             [ Hint ("Make the constructor public: add " <> show typeName.name <> "(..) to `exports { ... }` of " <> moduleText) ]
 
-      in printReportAt filename report
+      in diagnosticOf report
 
-   printError (SENotARecordType loc ty) =
+   toDiagnostic (SENotARecordType loc ty) =
       let Location pos _ len = loc
           filename = sourceName pos
           report = errReport
@@ -756,9 +752,9 @@ instance PrintError TypeCheckError where
             [ (toPosition pos len filename, This "Not a record type") ]
             []
 
-      in printReportAt filename report
+      in diagnosticOf report
 
-   printError (SENotATupleType loc ty) =
+   toDiagnostic (SENotATupleType loc ty) =
       let Location pos _ len = loc
           filename = sourceName pos
           report = errReport
@@ -766,9 +762,9 @@ instance PrintError TypeCheckError where
             [ (toPosition pos len filename, This "Not a tuple type") ]
             []
 
-      in printReportAt filename report
+      in diagnosticOf report
 
-   printError (SEAmbiguousFieldAccess RecordField loc conIdent otherCtors) =
+   toDiagnostic (SEAmbiguousFieldAccess RecordField loc conIdent otherCtors) =
       let Location pos _ len = loc
           filename = sourceName pos
           othersList = intercalate ", " (map show otherCtors)
@@ -777,9 +773,9 @@ instance PrintError TypeCheckError where
             [ (toPosition pos len filename, This "Ambiguous field access on a multi-constructor type") ]
             [ Hint "Field getters and record update syntax only work when the record variant is the only constructor of its type. Pattern-match instead to pick out the fields for this variant." ]
 
-      in printReportAt filename report
+      in diagnosticOf report
 
-   printError (SEAmbiguousFieldAccess TupleField loc conIdent otherCtors) =
+   toDiagnostic (SEAmbiguousFieldAccess TupleField loc conIdent otherCtors) =
       let Location pos _ len = loc
           filename = sourceName pos
           othersList = intercalate ", " (map show otherCtors)
@@ -788,9 +784,9 @@ instance PrintError TypeCheckError where
             [ (toPosition pos len filename, This "Ambiguous tuple index access on a multi-constructor type") ]
             [ Hint "Field index getters syntax only work when the tuple variant is the only constructor of its type. Pattern-match instead to pick out the fields for this variant." ]
 
-      in printReportAt filename report
+      in diagnosticOf report
 
-   printError (SEInvalidTupleIndex loc ty idx) =
+   toDiagnostic (SEInvalidTupleIndex loc ty idx) =
       let Location pos _ len = loc
           filename = sourceName pos
           report = errReport
@@ -798,9 +794,9 @@ instance PrintError TypeCheckError where
             [ (toPosition pos len filename, This "Invalid tuple index") ]
             []
 
-      in printReportAt filename report
+      in diagnosticOf report
 
-   printError (SENonExhaustiveMatch loc missingCases) =
+   toDiagnostic (SENonExhaustiveMatch loc missingCases) =
       let Location pos _ len = loc
           filename = sourceName pos
           missingList = intercalate ", " (map (show . blue . unpack) missingCases)
@@ -809,9 +805,9 @@ instance PrintError TypeCheckError where
             [ (toPosition pos len filename, This "Some values match no arm here") ]
             [ Hint "Add arms for the missing cases or a wildcard/variable arm. A @NonExhaustive type always needs a wildcard arm." ]
 
-      in printReportAt filename report
+      in diagnosticOf report
 
-   printError (SEDoubtfulPattern loc missingCases) =
+   toDiagnostic (SEDoubtfulPattern loc missingCases) =
       let Location pos _ len = loc
           filename = sourceName pos
           missingList = intercalate ", " (map (show . blue . unpack) missingCases)
@@ -820,10 +816,10 @@ instance PrintError TypeCheckError where
             [ (toPosition pos len filename, This "Some values do not match this pattern") ]
             [ Hint "A `let` or lambda parameter pattern must match every value. Use `match` to handle the other cases." ]
 
-      in printReportAt filename report
+      in diagnosticOf report
 
 -- | A report for a type or function whose modifiers do not fit it.
-modifierReport :: Location -> String -> String -> Maybe String -> IO ()
+modifierReport :: Location -> String -> String -> Maybe String -> Diagnostic Message
 modifierReport loc message marker hint =
    let Location pos _ len = loc
        filename = sourceName pos
@@ -831,9 +827,9 @@ modifierReport loc message marker hint =
          message
          [ (toPosition pos len filename, This marker) ]
          [ Hint text | Just text <- [hint] ]
-   in printReportAt filename report
+   in diagnosticOf report
 
-redeclarationError :: String -> Ident -> Location -> Location -> IO ()
+redeclarationError :: String -> Ident -> Location -> Location -> Diagnostic Message
 redeclarationError kind ident oldLoc newLoc =
    let Location posOld _ lenOld = oldLoc
        Location posNew _ lenNew = newLoc
@@ -845,9 +841,9 @@ redeclarationError kind ident oldLoc newLoc =
          ]
          []
 
-   in printReportAt filename report
+   in diagnosticOf report
 
-shadowingError :: Ident -> Location -> Location -> IO ()
+shadowingError :: Ident -> Location -> Location -> Diagnostic Message
 shadowingError ident outerLoc newLoc =
    let Location posOld _ lenOld = outerLoc
        Location posNew _ lenNew = newLoc
@@ -859,13 +855,14 @@ shadowingError ident outerLoc newLoc =
          ]
          []
 
-   in printReportAt filename report
+   in diagnosticOf report
 
-printWarnings :: [SemWarning] -> IO ()
-printWarnings warns = forM_ warns printWarning
+-- | Gives out the warnings of one phase of the analysis.
+printWarnings :: Messages -> [SemWarning] -> IO ()
+printWarnings messages warns = emit messages (foldMap warningDiagnostic warns)
 
-printWarning :: SemWarning -> IO ()
-printWarning (SWRedundantImport intr) = case intr of
+warningDiagnostic :: SemWarning -> Diagnostic Message
+warningDiagnostic (SWRedundantImport intr) = case intr of
    InterModule (Located (Location pos _ len) module_) ->
       let filename = sourceName pos
           report = warnReport
@@ -874,15 +871,16 @@ printWarning (SWRedundantImport intr) = case intr of
             ]
             []
 
-      in printReportAt filename report
+      in diagnosticOf report
 
-   InterSelect module_ xs -> unless (null xs) $
+   InterSelect _ [] -> mempty
+
+   InterSelect module_ xs ->
       let dat = L.forEach xs $
             \(Located loc ident) ->
                let Location pos _ len = loc
                    fname = sourceName pos
                in (ident, (toPosition pos len fname, Blank))
-          filename = sourceName (head xs).location.pos
           report =
             Warn
             Nothing
@@ -899,9 +897,9 @@ printWarning (SWRedundantImport intr) = case intr of
                mark = show . yellow
                q = "\""
 
-      in printReportAt filename report
+      in diagnosticOf report
 
-printWarning (SWFunctionGayness (Location pos _ len) ident args ) =
+warningDiagnostic (SWFunctionGayness (Location pos _ len) ident args ) =
    let filename = sourceName pos
        report = warnReport
          ("Function `" <> show ident <> "` is too gay")
@@ -909,31 +907,31 @@ printWarning (SWFunctionGayness (Location pos _ len) ident args ) =
          ]
          [ Hint "Consider reducing its gayness"]
 
-   in printReportAt filename report
+   in diagnosticOf report
 
-printWarning (SWUnreachableClause (Location pos _ len)) =
+warningDiagnostic (SWUnreachableClause (Location pos _ len)) =
    let filename = sourceName pos
        report = warnReport
          "Unreachable pattern"
          [ (toPosition pos len filename, This "No value gets here") ]
          [ Hint "The patterns before it match every value it does. Remove it, or move it up." ]
 
-   in printReportAt filename report
+   in diagnosticOf report
 
-printWarning (SWMisplacedPrime (Location pos _ len) ident) =
+warningDiagnostic (SWMisplacedPrime (Location pos _ len) ident) =
    let filename = sourceName pos
        report = warnReport
          ("Function `" <> show ident <> "` has `'` inside its name")
          [ (toPosition pos len filename, This "`'` is not the last character here") ]
          [ Hint "A single `'` at the end marks the unique variant of a function, e.g. `map'` for `map`." ]
 
-   in printReportAt filename report
+   in diagnosticOf report
 
-printWarning (SWUnusedImport module_) =
-   putStrLn $ show (bold (yellow "warning: ")) <> "Unused import: " <> highlightModule module_
+warningDiagnostic (SWUnusedImport module_) =
+   diagnosticOf (warnReport ("Unused import: " <> highlightModule module_) [] [])
 
-printWarning (SWDeadCode ident) =
-   putStrLn $ show (bold (yellow "warning: ")) <> "Unused declaration: " <> show (blue (show ident))
+warningDiagnostic (SWDeadCode ident) =
+   diagnosticOf (warnReport ("Unused declaration: " <> show (blue (show ident))) [] [])
 
 highlightModule :: Module -> String
 highlightModule = show . blue . show
@@ -962,22 +960,83 @@ positionSuffix = \case
    Just place -> " (at " <> sourcePosPretty place <> ")"
    Nothing    -> ""
 
-printMessage :: String -> [Note String] -> IO ()
-printMessage message notes =
-   let report = Err Nothing message [] notes
-   in printDiagnostic stdout WithUnicode (TabSize 4) defaultStyle (addReport mempty report)
+-- | The text of a message, with its colors in it.
+type Message = String
 
-errReport :: String -> [(Position, Marker String)] -> [Note String] -> Report String
+-- | An error that points at no place in a source file.
+messageOnly :: Message -> [Note Message] -> Diagnostic Message
+messageOnly message notes = diagnosticOf (Err Nothing message [] notes)
+
+errReport :: Message -> [(Position, Marker Message)] -> [Note Message] -> Report Message
 errReport = Err Nothing
 
-warnReport :: String -> [(Position, Marker String)] -> [Note String] -> Report String
+warnReport :: Message -> [(Position, Marker Message)] -> [Note Message] -> Report Message
 warnReport = Warn Nothing
 
-printReportAt :: FilePath -> Report String -> IO ()
-printReportAt filename report = do
-   file <- readFile filename
-   let diagnostic = addFile mempty filename file
-   printDiagnostic stdout WithUnicode (TabSize 4) defaultStyle $ addReport diagnostic report
+-- | A diagnostic of one report, without the source files it points into.
+diagnosticOf :: Report Message -> Diagnostic Message
+diagnosticOf = addReport mempty
+
+-- | How errors and warnings are printed: @--message-format@.
+data MessageFormat
+   = TextMessages  -- ^ for a person, with the source lines and colors, as they come
+   | JsonMessages  -- ^ for a program such as an editor, one JSON object when the command ends
+   deriving (Eq, Show)
+
+-- | How a command ended.
+data Status = Succeeded | Failed
+
+-- | Where the errors and warnings of one command go.
+data Messages = Messages
+   { format    :: MessageFormat
+   , collected :: IORef (Diagnostic Message)  -- ^ for JSON: everything so far
+   }
+
+newMessages :: MessageFormat -> IO Messages
+newMessages format = Messages format <$> newIORef mempty
+
+-- | Prints the reports at once as text, or keeps them for the JSON at the end.
+emit :: Messages -> Diagnostic Message -> IO ()
+emit messages diagnostic = when (hasReports diagnostic) $ case messages.format of
+   TextMessages -> printWithSources diagnostic
+   JsonMessages -> modifyIORef' messages.collected (<> diagnostic)
+
+-- | Prints the JSON of the command with every report it gave; text was printed already.
+finish :: Messages -> Status -> IO ()
+finish messages status = case messages.format of
+   TextMessages -> pure ()
+   JsonMessages -> do
+      diagnostic <- readIORef messages.collected
+      LazyBytes.putStrLn (resultJson status diagnostic)
+
+-- | Prints the reports with the source files they point into, each file read once.
+printWithSources :: Diagnostic Message -> IO ()
+printWithSources diagnostic = do
+   let paths = L.dedup (sourceFilesOf diagnostic)
+   contents <- mapM readFile paths
+   let addSource withFiles (path, content) = addFile withFiles path content
+   let withFiles = foldl addSource diagnostic (zip paths contents)
+   printDiagnostic stdout WithUnicode (TabSize 4) defaultStyle withFiles
+
+-- | One line of JSON, e.g. @{"status":"error","reports":[...]}@.
+--   The reports are without colors and without the text of the source files.
+resultJson :: Status -> Diagnostic Message -> LazyBytes.ByteString
+resultJson status diagnostic =
+   let statusName = case status of
+         Succeeded -> "success" :: String
+         Failed    -> "error"
+       reports = reportsOf (fmap withoutColors diagnostic)
+   in encode (object [Key.fromString "status" .= statusName, Key.fromString "reports" .= reports])
+
+-- | The files that the markers of the reports point into.
+sourceFilesOf :: Diagnostic msg -> [FilePath]
+sourceFilesOf diagnostic =
+   [ path | report <- reportsOf diagnostic, (Position _ _ path, _) <- markersOf report ]
+
+markersOf :: Report msg -> [(Position, Marker msg)]
+markersOf = \case
+   Err _ _ markers _  -> markers
+   Warn _ _ markers _ -> markers
 
 toPosition :: SourcePos -> Int -> FilePath -> Position
 toPosition (SourcePos _ line col) len filename =

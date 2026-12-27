@@ -1,3 +1,4 @@
+{-# LANGUAGE LambdaCase #-}
 module Xast.Utils.Pretty where
 
 data Colored = Colored
@@ -68,3 +69,9 @@ white x = let c = toColored x in c { color = White }
 
 black :: ToColored a => a -> Colored
 black x = let c = toColored x in c { color = Black }
+-- | The text without the codes that 'Colored' puts in it, e.g. @\ESC[1;34m@.
+withoutColors :: String -> String
+withoutColors = \case
+   '\ESC' : '[' : rest -> withoutColors (drop 1 (dropWhile (/= 'm') rest))
+   char : rest         -> char : withoutColors rest
+   []                  -> []

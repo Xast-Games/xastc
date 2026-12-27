@@ -82,14 +82,14 @@ prettyUnion unionTypes =
    "as;"
 
 prettyEnumDef :: CEnumDefinition -> Doc ann
-prettyEnumDef enum = 
-   "typedef enum" <+>
-   vsep 
-      [ "{"
-      , indent 4 (vsep (map prettyEnumVariant enum.variants))
-      , "}"
-      ] <+>
-   pretty enum.name <> ";"
+prettyEnumDef enum =
+   let storageTypedef = "typedef" <+> prettyType enum.storage <+> pretty enum.name <> ";"
+       constants = "enum" <+> vsep
+         [ "{"
+         , indent 4 (vsep (map prettyEnumVariant enum.variants))
+         , "};"
+         ]
+   in storageTypedef <> hardline <> constants
 
 prettyEnumVariant :: Text -> Doc ann
 prettyEnumVariant variant = 

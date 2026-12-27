@@ -3,8 +3,9 @@ module Codegen where
 
 import Test.HUnit
 
-import Xast.Codegen.C.Pretty (prettyExpr)
-import Xast.Codegen.C.Types (CExpr (..))
+import Xast.Codegen.C.Pass (tagStorage)
+import Xast.Codegen.C.Pretty (prettyEnumDef, prettyExpr)
+import Xast.Codegen.C.Types (CEnumDefinition (..), CExpr (..), CType (..))
 
 tests :: Test
 tests = TestList
@@ -29,6 +30,18 @@ tests = TestList
       [ TestCase $ assertPrints (CIntLit 9223372036854775808) "9223372036854775808ULL"
       , TestCase $ assertPrints (CIntLit 18446744073709551615) "18446744073709551615ULL"
       ]
+
+   , TestLabel "a tag is kept in the smallest unsigned integer that holds it" $ TestList
+      [ TestCase $ assertEqual "256 tags" "CUByte" (show (tagStorage 256))
+      , TestCase $ assertEqual "257 tags" "CUShort" (show (tagStorage 257))
+      , TestCase $ assertEqual "65536 tags" "CUShort" (show (tagStorage 65536))
+      , TestCase $ assertEqual "65537 tags" "CUInt" (show (tagStorage 65537))
+      ]
+
+   , TestLabel "an enum is an integer type and constants, not a C enum type" $ TestCase $
+      assertEqual "C source"
+         "typedef uint8_t Dir;\nenum {\n    Dir_North,\n    Dir_South,\n};"
+         (show (prettyEnumDef CEnumDefinition { name = "Dir", storage = CUByte, variants = ["Dir_North", "Dir_South"] }))
    ]
 
 assertPrints :: CExpr -> String -> Assertion

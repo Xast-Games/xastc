@@ -36,8 +36,10 @@ data CStructDefinition = CStructDefinition
    }
    deriving Show
 
+-- | A type kept in an integer of a fixed size, and constants for its values.
 data CEnumDefinition = CEnumDefinition
    { name      :: Text
+   , storage   :: CType   -- ^ e.g. @uint8_t@, so the size does not depend on the C compiler
    , variants  :: [Text]
    }
    deriving Show
