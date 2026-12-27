@@ -8,6 +8,7 @@ import qualified Data.Set as S
 import Control.Applicative ((<|>))
 import Control.Monad (foldM, forM_, replicateM, zipWithM, zipWithM_, forM, unless)
 
+import Data.List (mapAccumL)
 import Data.Maybe (fromMaybe)
 
 import Xast.AST
@@ -155,6 +156,8 @@ inferType imports expression = case expression of
                      compareTypes location expectedType (typeOf typedValue)
                   Nothing           -> errSem (SEUnknownField location ctorName fieldName.node)
                pure $ RecAssign fieldName typedValue
+            reportDuplicateFields ctorName assigns
+            reportMissingFields location ctorName (fromMaybe [] maybeFieldNames) assigns
             pure (ctorResultTy, typedFieldAssigns)
 
          _ -> do
@@ -169,7 +172,7 @@ inferType imports expression = case expression of
    ExpRecUpdate (ResolvedInfo location maybeResolution) (RecUpdate base assigns) -> do
       typedBase <- inferType imports base
       baseType  <- resolve (typeOf typedBase)
-      fields  <- recordFieldsOf imports location baseType
+      fields  <- recordFieldsOf location baseType
 
       typedAssigns <- forM assigns $ \(RecAssign fieldName value) -> do
          typedValue <- inferType imports value
@@ -183,6 +186,9 @@ inferType imports expression = case expression of
             Nothing -> pure ()
          pure $ RecAssign fieldName typedValue
 
+      forM_ fields $ \(recordName, _, _) ->
+         reportDuplicateFields recordName.name assigns
+
       pure $ ExpRecUpdate (TypedInfo location baseType maybeResolution) (RecUpdate typedBase typedAssigns)
 
    ExpVarGetter (ResolvedInfo location maybeResolution) baseExpression getter -> do
@@ -190,7 +196,7 @@ inferType imports expression = case expression of
       baseType    <- resolve (typeOf typedBaseExpression)
       exprType <- case getter of
          GetField field -> do
-            fields <- recordFieldsOf imports location baseType
+            fields <- recordFieldsOf location baseType
             case fields of
                Just (recordName, fieldNames, fieldTypes) ->
                   case lookup field (zip fieldNames fieldTypes) of
@@ -199,8 +205,25 @@ inferType imports expression = case expression of
                Nothing -> pure TyInvalid  -- recordFieldsOf already reported why
 
          GetTupleField index -> case baseType of
-            TyTuple elementTypes | index >= 0 && index < length elementTypes -> pure (elementTypes !! index)
-            _ -> errSem (SEInvalidTupleIndex location baseType index) >> pure TyInvalid
+            TyTuple elementTypes 
+               | index >= 0 && index < length elementTypes -> 
+                  return $ elementTypes !! index
+            TyTuple _ -> do
+               errSem (SEInvalidTupleIndex location baseType index)
+               return TyInvalid
+
+            _ -> do
+               positional <- positionalFieldsOf location baseType
+               case positional of
+                  Just (typeName, fieldTypes)
+                     | index >= 0 && index < length fieldTypes -> do
+                        checkPositionalVisible location typeName index
+                        return $ fieldTypes !! index
+                  Just _ -> do
+                     errSem (SEInvalidTupleIndex location baseType index)
+                     return TyInvalid
+                  _ -> 
+                     return TyInvalid
 
       pure $ ExpVarGetter (TypedInfo location exprType maybeResolution) typedBaseExpression getter
 
@@ -370,12 +393,54 @@ checkFieldVisible location recordName fieldName = do
    unless visible $
       errSem (SEHiddenField location recordName fieldName)
 
+checkPositionalVisible :: Location -> QualifiedIdent -> Int -> SemAnalyzer ()
+checkPositionalVisible location typeName index = do
+   visible <- positionalVisible typeName
+   unless visible $
+      errSem (SEHiddenPositionalField location typeName index)
+
+-- | A field given more than once is reported at each of its repeats.
+reportDuplicateFields :: CtorName -> [RecAssign Resolved] -> SemAnalyzer ()
+reportDuplicateFields ctorName assigns =
+   forM_ (repeatedAssigns assigns) $ \assign ->
+      errSem (SEDuplicateField assign.name.location ctorName assign.name.node)
+
+-- | The assignments of a field that an earlier assignment already named.
+repeatedAssigns :: [RecAssign a] -> [RecAssign a]
+repeatedAssigns assigns =
+   let (_, flagged) = mapAccumL noteAssign S.empty assigns
+   in [assign | (assign, True) <- flagged]
+
+-- | Remembers the field of an assignment and tells whether it was named before.
+noteAssign :: S.Set FieldName -> RecAssign a -> (S.Set FieldName, (RecAssign a, Bool))
+noteAssign seen assign =
+   let fieldName = assign.name.node
+       seenBefore = S.member fieldName seen
+   in (S.insert fieldName seen, (assign, seenBefore))
+
+-- | Fields of a constructor that no assignment names.
+reportMissingFields
+   :: Location
+   -> CtorName
+   -> [FieldName]       -- ^ every field of the constructor
+   -> [RecAssign Resolved]
+   -> SemAnalyzer ()
+reportMissingFields location ctorName declared assigns = do
+   let given = map (.name.node) assigns
+   let missing = filter (`notElem` given) declared
+   unless (null missing) $
+      errSem (SEMissingFields location ctorName missing)
+
 -- | The record type, its field names and their types here.
-recordFieldsOf :: [Located ImportDef] -> Location -> Type -> SemAnalyzer (Maybe (QualifiedIdent, [FieldName], [Type]))
-recordFieldsOf imports location recordType = case typeHead recordType of
+recordFieldsOf 
+   :: Location 
+   -> Type 
+   -> SemAnalyzer (Maybe (QualifiedIdent, [FieldName], [Type]))
+recordFieldsOf location recordType = case typeHead recordType of
    Nothing -> do
       errSem (SENotARecordType location recordType)
-      pure Nothing
+      return Nothing
+
    Just qualified -> do
       -- a record type shares its name with its constructor
       let ctorName = qualified.name
@@ -384,8 +449,9 @@ recordFieldsOf imports location recordType = case typeHead recordType of
          Just symbol@(SymbolCtor _ _ (CtorSig _ _ (Just fieldNames) _)) -> do
             case declared >>= asType of
                Just (SymbolType _ (TypeSig ctors _ _ _)) | S.size ctors > 1 -> do
-                  errSem (SEAmbiguousRecordAccess location ctorName (S.toList (S.delete ctorName ctors)))
-                  pure Nothing
+                  errSem (SEAmbiguousFieldAccess RecordField location ctorName (S.toList (S.delete ctorName ctors)))
+                  return Nothing
+                  
                _ -> do
                   resType <- ctorType location symbol
                   let (fieldTypes, ctorResultTy) = case resType of
@@ -393,10 +459,44 @@ recordFieldsOf imports location recordType = case typeHead recordType of
                         result           -> ([], result)
                   unify location ctorResultTy recordType
                   resolvedFieldTypes <- mapM resolve fieldTypes
-                  pure $ Just (qualified, fieldNames, resolvedFieldTypes)
+                  return $ Just (qualified, fieldNames, resolvedFieldTypes)
+         
          _ -> do
             errSem (SENotARecordType location recordType)
-            pure Nothing
+            return Nothing
+
+-- | The tuple type, its field indices and their types here.
+positionalFieldsOf
+   :: Location 
+   -> Type 
+   -> SemAnalyzer (Maybe (QualifiedIdent, [Type]))
+positionalFieldsOf location tupleType = case typeHead tupleType of
+   Nothing -> do
+      errSem (SENotATupleType location tupleType)
+      return Nothing
+
+   Just qualified -> do
+      let ctorName = qualified.name
+      declared <- lookupDeclaringModule qualified
+      case declared >>= asConstructor of
+         Just symbol@(SymbolCtor _ _ (CtorSig _ _ Nothing _)) -> do
+            case declared >>= asType of
+               Just (SymbolType _ (TypeSig ctors _ _ _)) | S.size ctors > 1 -> do
+                  errSem (SEAmbiguousFieldAccess TupleField location ctorName (S.toList (S.delete ctorName ctors)))
+                  return Nothing
+
+               _ -> do
+                  resType <- ctorType location symbol
+                  let (fieldTypes, ctorResultTy) = case resType of
+                        TyFn params results -> (map (.ty) params, joinResults results)
+                        result           -> ([], result)
+                  unify location ctorResultTy tupleType
+                  resolvedFieldTypes <- mapM resolve fieldTypes
+                  return $ Just (qualified, resolvedFieldTypes)
+
+         _ -> do
+            errSem (SENotATupleType location tupleType)
+            return Nothing
 
 typeLetBinds
    :: [Located ImportDef]

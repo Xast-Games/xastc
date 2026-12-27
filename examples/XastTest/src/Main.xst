@@ -27,7 +27,7 @@ extern fn loop(s, fn(s) -> LoopResult s r) -> r;
 
 fn loopTest() -> List Int;
 fn loopTest =
-    loop (0, []) .\ (x, result) ->
+    loop (0, []) .\(x, result) ->
         if x >= 10 then
             Done result
         else

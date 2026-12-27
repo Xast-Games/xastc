@@ -267,6 +267,16 @@ importTests = TestList
       , moduleSource ["module B exports *", "use A *", "fn f (Player) -> Int;", "fn f p = p.name;"]
       ]
 
+   , named "reading a positional field of an abstract type" $ assertRejected isHiddenPositionalField
+      [ modulePair "Int, Pair"
+      , moduleSource ["module B exports *", "use A *", "fn f (Pair) -> Int;", "fn f p = p.0;"]
+      ]
+
+   , named "reading a positional field of a type with its constructor exported" $ assertAnalyzes
+      [ modulePair "Int, Pair(..)"
+      , moduleSource ["module B exports *", "use A *", "fn f (Pair) -> Int;", "fn f p = p.1;"]
+      ]
+
    , named "exporting every constructor and field" $ assertAnalyzes
       [ moduleWithPlayer "Int, Player(..), spawn"
       , moduleSource ["module B exports *", "use A *", "fn f (Player) -> Player;", "fn f p = p { hp = p.name };"]
@@ -562,6 +572,36 @@ typeCheckingTests = TestList
       , "fn f = P { z = 1 };"
       ]
 
+   , named "record construction without a field" $ assertRejected isMissingFields $ inModule
+      [ "type P = P { x : Int, y : Int };"
+      , "fn f () -> P;"
+      , "fn f = P { x = 1 };"
+      ]
+
+   , named "record construction with a field given twice" $ assertRejected isDuplicateField $ inModule
+      [ "type P = P { x : Int, y : Int };"
+      , "fn f () -> P;"
+      , "fn f = P { x = 1, y = 2, x = 3 };"
+      ]
+
+   , named "record update with a field given twice" $ assertRejected isDuplicateField $ inModule
+      [ "type P = P { x : Int, y : Int };"
+      , "fn f (P) -> P;"
+      , "fn f p = p { x = 1, x = 2 };"
+      ]
+
+   , named "record construction with the fields in another order" $ assertAnalyzes $ inModule
+      [ "type P = P { x : Int, y : Int };"
+      , "fn f () -> P;"
+      , "fn f = P { y = 2, x = 1 };"
+      ]
+
+   , named "record update of one field" $ assertAnalyzes $ inModule
+      [ "@Pod type P = P { x : Int, y : Int };"
+      , "fn f (P) -> P;"
+      , "fn f p = p { x = 1 };"
+      ]
+
    , named "field access on a type that is not a record" $ assertRejected isNotARecordType $ inModule
       [ "fn f (Int) -> Int;"
       , "fn f p = p.x;"
@@ -570,6 +610,42 @@ typeCheckingTests = TestList
    , named "tuple index out of range" $ assertRejected isInvalidTupleIndex $ inModule
       [ "fn f () -> Int;"
       , "fn f = (1, 2).5;"
+      ]
+
+   , named "positional field of a type with one constructor" $ assertAnalyzes $ inModule
+      [ "@Pod type Pair = Pair Int Int;"
+      , "fn f (Pair) -> Int;"
+      , "fn f p = p.1;"
+      ]
+
+   , named "positional field of a generic type" $ assertAnalyzes $ inModule
+      [ "type Box a = Box a;"
+      , "fn f (Box Int) -> Int;"
+      , "fn f b = b.0;"
+      ]
+
+   , named "positional field out of range" $ assertRejected isInvalidTupleIndex $ inModule
+      [ "@Pod type Pair = Pair Int Int;"
+      , "fn f (Pair) -> Int;"
+      , "fn f p = p.2;"
+      ]
+
+   , named "positional access to a record" $ assertRejected isNotATupleType $ inModule
+      [ "@Pod type Pos = Pos { x : Int, y : Int };"
+      , "fn f (Pos) -> Int;"
+      , "fn f p = p.0;"
+      ]
+
+   , named "positional access to a type with several constructors" $ assertRejected isNotATupleType $ inModule
+      [ "type Slot = Full Int | Empty;"
+      , "fn f (Slot) -> Int;"
+      , "fn f s = s.0;"
+      ]
+
+   , named "positional access to a type whose constructor is named like it, among others" $ assertRejected isAmbiguousFieldAccess $ inModule
+      [ "type Slot = Slot Int | Empty;"
+      , "fn f (Slot) -> Int;"
+      , "fn f s = s.0;"
       ]
    ]
 
@@ -1118,6 +1194,14 @@ inModule declarations = [T.unlines (preludeLines ++ declarations)]
 moduleSource :: [Text] -> Text
 moduleSource = T.unlines
 
+-- | A module that declares `Int` and a type `Pair` with two positional fields, with the given exports.
+modulePair :: Text -> Text
+modulePair exports = moduleSource
+   [ "module A exports { " <> exports <> " }"
+   , "@Pod extern type Int;"
+   , "@Pod type Pair = Pair Int Int;"
+   ]
+
 -- | A module that declares `Int` and a function `inc` on it.
 moduleWithInc :: Text -> Text
 moduleWithInc moduleName = moduleSource
@@ -1169,6 +1253,17 @@ isCopyableWithDrop = \case { SEModifierError (SECopyableWithDrop {}) -> True; _ 
 isCopyableExtern = \case { SEModifierError (SECopyableExtern {}) -> True; _ -> False }
 isCopyFunctionSignature = \case { SEModifierError (SECopyFunctionSignature {}) -> True; _ -> False }
 isUnknownOwnershipFunction = \case { SEModifierError (SEUnknownOwnershipFunction {}) -> True; _ -> False }
+
+isMissingFields, isDuplicateField :: SemError -> Bool
+isMissingFields = \case { SETypeCheckError (SEMissingFields {}) -> True; _ -> False }
+isDuplicateField = \case { SETypeCheckError (SEDuplicateField {}) -> True; _ -> False }
+
+isNotATupleType, isAmbiguousFieldAccess :: SemError -> Bool
+isNotATupleType = \case { SETypeCheckError (SENotATupleType {}) -> True; _ -> False }
+isAmbiguousFieldAccess = \case { SETypeCheckError (SEAmbiguousFieldAccess {}) -> True; _ -> False }
+
+isHiddenPositionalField :: SemError -> Bool
+isHiddenPositionalField = \case { SETypeCheckError (SEHiddenPositionalField {}) -> True; _ -> False }
 
 isExportedCtorAlone, isInvalidExportMembers, isHiddenField :: SemError -> Bool
 isExportedCtorAlone = \case { SEImportError (SEExportedCtorAlone {}) -> True; _ -> False }

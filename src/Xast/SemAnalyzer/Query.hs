@@ -66,15 +66,40 @@ seenThrough modules module' ident symbol =
 -- | Whether the current module may use a field of a record type: its own
 --   types' fields always, others' only if their module exports them.
 fieldVisible :: QualifiedIdent -> FieldName -> SemAnalyzer Bool
-fieldVisible typeName fieldName = do
+fieldVisible typeName fieldName = 
+   visibleOutside typeName (exportsField typeName.name fieldName)
+
+-- | Positional fields come with the constructor: other modules see them unless the type is abstract.
+positionalVisible :: QualifiedIdent -> SemAnalyzer Bool
+positionalVisible typeName = 
+   visibleOutside typeName (exportsConstructor typeName.name)
+
+-- | A type is fully visible in its own module; in another module, only what the check lets through.
+visibleOutside
+   :: QualifiedIdent
+   -> (ModuleInfo -> Bool)
+   -> SemAnalyzer Bool
+visibleOutside typeName allowedBy = do
    current <- gets (.currentModule)
    modules <- gets (.modules)
-   pure $ case typeName.moduleName of
+   case typeName.moduleName of
       Just declaring | declaring /= current ->
-         let exported = M.lookup declaring modules
-               >>= (M.lookup typeName.name . (.exportedFields))
-         in maybe False (S.member fieldName) exported
-      _ -> True
+         case M.lookup declaring modules of
+            Just declaringInfo -> pure (allowedBy declaringInfo)
+            Nothing            -> pure False
+      _ -> pure True
+
+-- | Whether the module exports a field of its type.
+exportsField :: TypeName -> FieldName -> ModuleInfo -> Bool
+exportsField typeName fieldName moduleInfo =
+   case M.lookup typeName moduleInfo.exportedFields of
+      Just fields -> S.member fieldName fields
+      Nothing     -> False
+
+-- | Whether the module exports the constructor of its type, that is, the type is not abstract.
+exportsConstructor :: TypeName -> ModuleInfo -> Bool
+exportsConstructor typeName moduleInfo = 
+   S.notMember typeName moduleInfo.abstractTypes
 
 -- | Look up a symbol in the current module
 lookupCurrentModule :: Ident -> SemAnalyzer (Maybe SymbolInfo)

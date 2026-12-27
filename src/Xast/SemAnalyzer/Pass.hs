@@ -12,12 +12,12 @@ import Xast.AST
 import Xast.Error.Types
 import Xast.SemAnalyzer.Declare (declareStmts)
 import Xast.SemAnalyzer.Desugar (desugarProgram)
-import Xast.SemAnalyzer.Imports (importAnalysis)
 import Xast.SemAnalyzer.HandBack (checkHandBack, declaredPairings)
+import Xast.SemAnalyzer.Imports (importAnalysis)
 import Xast.SemAnalyzer.Liveness (analyzeLiveness)
 import Xast.SemAnalyzer.Monad
-import Xast.SemAnalyzer.OwnershipErrors (reportRejectedUses)
 import Xast.SemAnalyzer.Ownership (checkOwnership)
+import Xast.SemAnalyzer.OwnershipErrors (reportRejectedUses)
 import Xast.SemAnalyzer.ResolveNames (resolveNames)
 import Xast.SemAnalyzer.TypeCheck (typeCheck)
 import Xast.SemAnalyzer.TypeUsages (resolveTypeUsages)

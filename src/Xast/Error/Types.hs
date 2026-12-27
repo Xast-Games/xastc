@@ -314,6 +314,11 @@ instance ToSemError DefinitionError where
    toSemError :: DefinitionError -> SemError
    toSemError = SEDefinitionError
 
+data FieldType
+   = TupleField
+   | RecordField
+   deriving Show
+
 -- | An expression or pattern of the wrong type.
 data TypeCheckError
    = SEIntegerOutOfBounds
@@ -385,17 +390,37 @@ data TypeCheckError
       , ctorName  :: CtorName
       , fieldName :: FieldName
       }
+   | SEMissingFields
+      { location :: Location
+      , ctorName :: CtorName
+      , missing  :: [FieldName]  -- ^ the fields no assignment names
+      }
+   | SEDuplicateField
+      { location  :: Location  -- ^ of the repeated assignment
+      , ctorName  :: CtorName
+      , fieldName :: FieldName
+      }
    | SEHiddenField
       { location  :: Location
       , typeName  :: QualifiedIdent
       , fieldName :: FieldName
       }
+   | SEHiddenPositionalField
+      { location :: Location
+      , typeName :: QualifiedIdent
+      , index    :: Int
+      }
    | SENotARecordType
       { location  :: Location
       , valueType :: Type
       }
-   | SEAmbiguousRecordAccess
-      { location   :: Location
+   | SENotATupleType
+      { location  :: Location
+      , valueType :: Type
+      }
+   | SEAmbiguousFieldAccess
+      { fieldType  :: FieldType
+      , location   :: Location
       , ctorName   :: CtorName
       , otherCtors :: [CtorName]  -- ^ the other constructors of its type
       }

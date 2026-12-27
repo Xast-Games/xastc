@@ -9,11 +9,10 @@ import Control.Monad.State (gets)
 
 import Data.Maybe (isJust)
 
-
 import Xast.AST
 import {-# SOURCE #-} Xast.Lowerer.Match (lowerMatchTo, patTy)
 import Xast.Lowerer.Monad (Lowerer, freshKirName, freshKirLocalId)
-import Xast.Lowerer.Mono (monoType, mangleCtor, qualifiedCtor, ctorResultTy, requestIntrinsic, requestFunction, tupleCtor)
+import Xast.Lowerer.Mono (monoType, splitApp, mangleCtor, qualifiedCtor, ctorResultTy, requestIntrinsic, requestFunction, tupleCtor)
 import Xast.Lowerer.Types
 import Xast.Utils.Generic (todoAt__, unreachableWith)
 import Xast.Utils.List (forFlat)
@@ -89,6 +88,7 @@ lowerExpr env expr = case expr of
       pure (bindInstrs ++ bodyInstrs, bodyVal)
 
    ExpVarGetter info tuple (GetTupleField index) -> lowerTupleElement env info tuple index
+   ExpVarGetter info record (GetField field) -> lowerRecordField env info record field
 
    ExpIfThen info ite -> do
       condition  <- lowerExpr env ite.ifExpr
@@ -191,6 +191,41 @@ boolTag conditionType name = TagCtor (mangleCtor conditionType name)
 boolConstant :: Type -> Ident -> ([KirInstruct], KirValue)
 boolConstant conditionType name = ([], KirConst (boolTag conditionType name))
 
+lowerRecordField
+   :: M.Map LocalId KirValue
+   -> LivenessAnalyzed               -- ^ of the access
+   -> Expr LivenessAnalyzed          -- ^ the record
+   -> FieldName                      -- ^ the field name of the record
+   -> Lowerer ([KirInstruct], KirValue)
+lowerRecordField env info record field = do
+   lowered <- lowerExpr env record
+   readFieldOf info lowered (ctorOfType (exprAnnotation record).ty) field
+
+-- | Reads one field of a value that is already lowered.
+readFieldOf
+   :: LivenessAnalyzed               -- ^ of the access
+   -> ([KirInstruct], KirValue)      -- ^ the value whose field is read
+   -> CtorName                       -- ^ the constructor the field belongs to
+   -> FieldName
+   -> Lowerer ([KirInstruct], KirValue)
+readFieldOf info (baseInstructions, baseValue) ctorName fieldName = do
+   fieldType <- monoType info.ty
+   dst <- freshKirName
+   let readInstruction = KirField
+         { ty        = fieldType
+         , src       = baseValue
+         , ctor      = ctorName
+         , fieldName = fieldName
+         , dst       = dst
+         }
+   pure (baseInstructions ++ [readInstruction], KirVar dst)
+
+-- | The constructor of a type with one constructor, which is named like the type.
+ctorOfType :: Type -> CtorName
+ctorOfType valueType = case splitApp valueType of
+   (TyCon typeName, _) -> mangleCtor valueType typeName.name
+   _ -> unreachableWith ("a field of a type with no constructor: " ++ show valueType)
+
 -- | An element of a tuple, e.g. @pair.0@.
 lowerTupleElement
    :: M.Map LocalId KirValue
@@ -214,7 +249,8 @@ lowerTupleElement env info tuple index = do
                , dst       = dst
                }
          pure (tupleInstructions ++ [readElement], KirVar dst)
-      other -> unreachableWith ("a tuple element of a non-tuple type " ++ show other)
+      -- a type with one positional constructor
+      other -> readFieldOf info (tupleInstructions, tupleValue) (ctorOfType other) (tupleFieldName index)
 
 -- | A function named where a value is expected, e.g. an argument of another function.
 functionAsValue :: LivenessAnalyzed -> Ident -> a

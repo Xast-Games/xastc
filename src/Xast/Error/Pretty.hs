@@ -705,6 +705,27 @@ instance PrintError TypeCheckError where
 
       in printReportAt filename report
 
+   printError (SEMissingFields loc con fields) =
+      let Location pos _ len = loc
+          filename = sourceName pos
+          fieldsList = intercalate ", " (map show fields)
+          report = errReport
+            ("Constructor " <> show (blue (show con)) <> " is built without its fields: " <> fieldsList)
+            [ (toPosition pos len filename, This "Missing fields") ]
+            [ Hint "Every field of a record must be given when it is built; to change a few fields of an existing record, use an update: `record { field = value }`" ]
+
+      in printReportAt filename report
+
+   printError (SEDuplicateField loc con fld) =
+      let Location pos _ len = loc
+          filename = sourceName pos
+          report = errReport
+            ("Field " <> show (blue (show fld)) <> " of " <> show (blue (show con)) <> " is given more than once")
+            [ (toPosition pos len filename, This "Repeated field") ]
+            []
+
+      in printReportAt filename report
+
    printError (SEHiddenField loc typeName fld) =
       let Location pos _ len = loc
           filename = sourceName pos
@@ -713,6 +734,17 @@ instance PrintError TypeCheckError where
             ("Field " <> show (blue (show fld)) <> " of " <> show (blue (show typeName.name)) <> " is not exported by " <> moduleText)
             [ (toPosition pos len filename, This "Hidden field") ]
             [ Hint ("Use the functions of " <> moduleText <> ", or export the field there: " <> show typeName.name <> "(" <> show fld <> ")") ]
+
+      in printReportAt filename report
+
+   printError (SEHiddenPositionalField loc typeName index) =
+      let Location pos _ len = loc
+          filename = sourceName pos
+          moduleText = maybe "its module" show typeName.moduleName
+          report = errReport
+            ("Field " <> show (blue ("." <> show index)) <> " of " <> show (blue (show typeName.name)) <> " is not accessible: its constructor is not exported by " <> moduleText)
+            [ (toPosition pos len filename, This "Hidden constructor") ]
+            [ Hint ("Make the constructor public: add " <> show typeName.name <> "(..) to `exports { ... }` of " <> moduleText) ]
 
       in printReportAt filename report
 
@@ -726,7 +758,17 @@ instance PrintError TypeCheckError where
 
       in printReportAt filename report
 
-   printError (SEAmbiguousRecordAccess loc conIdent otherCtors) =
+   printError (SENotATupleType loc ty) =
+      let Location pos _ len = loc
+          filename = sourceName pos
+          report = errReport
+            ("Cannot access indices on non-tuple type: " <> show ty)
+            [ (toPosition pos len filename, This "Not a tuple type") ]
+            []
+
+      in printReportAt filename report
+
+   printError (SEAmbiguousFieldAccess RecordField loc conIdent otherCtors) =
       let Location pos _ len = loc
           filename = sourceName pos
           othersList = intercalate ", " (map show otherCtors)
@@ -734,6 +776,17 @@ instance PrintError TypeCheckError where
             ("Cannot access/update fields of " <> show (blue (show conIdent)) <> ": its type has other constructors too (" <> othersList <> ")")
             [ (toPosition pos len filename, This "Ambiguous field access on a multi-constructor type") ]
             [ Hint "Field getters and record update syntax only work when the record variant is the only constructor of its type. Pattern-match instead to pick out the fields for this variant." ]
+
+      in printReportAt filename report
+
+   printError (SEAmbiguousFieldAccess TupleField loc conIdent otherCtors) =
+      let Location pos _ len = loc
+          filename = sourceName pos
+          othersList = intercalate ", " (map show otherCtors)
+          report = errReport
+            ("Cannot access indices of " <> show (blue (show conIdent)) <> ": its type has other constructors too (" <> othersList <> ")")
+            [ (toPosition pos len filename, This "Ambiguous tuple index access on a multi-constructor type") ]
+            [ Hint "Field index getters syntax only work when the tuple variant is the only constructor of its type. Pattern-match instead to pick out the fields for this variant." ]
 
       in printReportAt filename report
 

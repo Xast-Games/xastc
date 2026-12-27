@@ -3,6 +3,7 @@
 module Lowerer where
 
 import qualified Data.Text as T
+import qualified SemAnalyzer as Analyzer
 
 import Data.Text (Text)
 
@@ -14,12 +15,11 @@ import Xast.Lowerer.Pass (lowerPrograms)
 import Xast.Lowerer.Types
 import Xast.SemAnalyzer.Types (AnalysisResult)
 
-import qualified SemAnalyzer as Analyzer
-
 tests :: Test
 tests = TestList
    [ TestLabel "Tuples" tupleTests
    , TestLabel "Conditions" conditionTests
+   , TestLabel "Fields" fieldTests
    , TestLabel "Tuples with zero-sized elements" zeroSizedElementTests
    ]
 
@@ -148,6 +148,30 @@ conditionTests = TestList
          , "fn same a b = opEq a b;"
          ]
          "T_same" InstructionCounts { constructs = 0, fields = 0, matches = 0 }
+   ]
+
+fieldTests :: Test
+fieldTests = TestList
+   [ named "a positional field of a type with one constructor is one field read" $ assertCounts
+         [ "@Pod type Pair = Pair Int Flag;"
+         , "fn second (Pair) -> Flag;"
+         , "fn second p = p.1;"
+         ]
+         "T_second" InstructionCounts { constructs = 0, fields = 1, matches = 0 }
+
+   , named "a field of a record is one field read" $ assertCounts
+         [ "@Pod type Pos = Pos { x : Int, y : Int };"
+         , "fn getY (Pos) -> Int;"
+         , "fn getY p = p.y;"
+         ]
+         "T_getY" InstructionCounts { constructs = 0, fields = 1, matches = 0 }
+
+   , named "a field of a generic record is read in its instance" $ assertCounts
+         [ "type Box a = Box { item : a };"
+         , "fn open (Box Int) -> Int;"
+         , "fn open b = b.item;"
+         ]
+         "T_open" InstructionCounts { constructs = 0, fields = 1, matches = 0 }
    ]
 
 -- | Both operators, each with a call in the right operand.
