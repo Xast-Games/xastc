@@ -14,7 +14,7 @@ data CProgram = CProgram
    deriving Show
 
 data CDecl 
-   = CTagDef EcsTag
+   = CEcsDeclare EcsDeclaration
    | CStructDef CStructDefinition
    | CTaggedUnionDef CTaggedUnionDefinition
    | CEnumDef CEnumDefinition
@@ -22,6 +22,18 @@ data CDecl
    | CFuncPrototype CFunction  -- only the signature, so it can be called before its definition
    | CGlob CGlobal
    deriving Show
+
+-- | The id of a type in the ECS, declared once and defined in the registration.
+data EcsDeclaration = EcsDeclaration
+   { kind :: EcsIdKind
+   , name :: KirName
+   }
+   deriving Show
+
+data EcsIdKind
+   = EcsComponentId  -- ^ a type with data: @ECS_COMPONENT_DECLARE(Main_Pos);@
+   | EcsTagId        -- ^ a type without data: @ECS_TAG_DECLARE(Main_Enemy);@
+   deriving (Eq, Show)
 
 data CTaggedUnionDefinition = CTaggedUnionDefinition
    { name         :: Text
@@ -93,6 +105,7 @@ data CExpr
    = CVar Text
    | CIntLit Integer
    | CFloatLit Double
+   | CStringLit Text
    | CInvoke
       { callee    :: CExpr
       , arguments :: [CArg]
@@ -118,6 +131,7 @@ data CExpr
       { compoundType :: Maybe CType
       , initializers :: [(Text, CExpr)]  -- ^ designator, e.g. @as.Some@, and value
       }
+   | CInitList [CExpr]  -- { a, b, c }: the elements of an array, in order
    | CConditional  -- condition ? whenTrue : whenFalse
       { condition :: CExpr
       , whenTrue  :: CExpr

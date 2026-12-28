@@ -224,7 +224,7 @@ matchErasedScrutineeTest = TestCase $ do
 systemBindingsTest :: Test
 systemBindingsTest = TestCase $ do
    let bindingOf bindingType access = KirBinding
-         { bindType = bindingType, bindSrc = SrcEntity, bindAccess = access }
+         { bindType = bindingType, bindSrc = SrcEntity, bindAccess = access, component = KirName "T_C" }
    let systemWith bindings instructions = KirSystem
          { name     = KirName "sys"
          , bindings = bindings

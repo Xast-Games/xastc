@@ -101,7 +101,13 @@ A type of zero size has no C type, so Flecs can hold it only as a tag. Its kind 
 
 A system names a singleton in its query as an ordinary term. The trait makes Flecs match it on the singleton entity; the `$` syntax of older versions is removed in Flecs 4.1. A tag has no data, so the system reads no field for it: the term only requires the resource to exist.
 
-The checks of the modifiers and of system signatures are implemented (`SemAnalyzer/Declare.hs`, `SemAnalyzer/Systems.hs`); Flecs registration of tags and singletons is not, and `@Permanent` is not parsed.
+The checks of the modifiers and of system signatures are implemented (`SemAnalyzer/Declare.hs`, `SemAnalyzer/Systems.hs`), and so is the registration below; `@Permanent` is not parsed.
+
+**Registration** [implemented]. The compiler writes `xast_register.h` with one function, `void xast_register(ecs_world_t* world)`, which the host or the generated `main` calls once:
+
+- the id of each type is declared once (`ECS_COMPONENT_DECLARE`, or `ECS_TAG_DECLARE` for a type without data) and defined in the function;
+- each singleton gets the `EcsSingleton` trait;
+- each system is registered with one term per binding, in the order of the signature: the components of its group, then its resources. For now every system runs in the phase of every frame (`EcsOnUpdate`), in the order of registration, until the pipelines of `[app]` place them.
 
 ## 4. A system in C
 

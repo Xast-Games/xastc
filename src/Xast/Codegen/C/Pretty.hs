@@ -2,6 +2,7 @@
 {-# LANGUAGE OverloadedStrings #-}
 module Xast.Codegen.C.Pretty where
 
+import qualified Data.Text as T
 import qualified Xast.Utils.List as L
 
 import Data.List (intercalate)
@@ -52,13 +53,17 @@ prettyDecl :: CDecl -> Doc ann
 prettyDecl (CFunc func) = prettyFunction func <> hardline
 prettyDecl (CFuncPrototype func) = prettySignature func <> ";" <> hardline
 prettyDecl (CGlob global) = prettyGlobal global <> hardline
-prettyDecl (CTagDef ecsTag) = prettyEcsTag ecsTag <> hardline
+prettyDecl (CEcsDeclare declaration) = prettyEcsDeclaration declaration <> hardline
 prettyDecl (CStructDef struct) = prettyStructDef struct <> hardline
 prettyDecl (CEnumDef enum) = prettyEnumDef enum <> hardline
 prettyDecl (CTaggedUnionDef taggedUnion) = prettyTaggedUnionDef taggedUnion <> hardline
 
-prettyEcsTag :: EcsTag -> Doc ann
-prettyEcsTag tag = "ECS_TAG(" <> pretty tag.text <> ");"
+prettyEcsDeclaration :: EcsDeclaration -> Doc ann
+prettyEcsDeclaration declaration =
+   let macro = case declaration.kind of
+         EcsComponentId -> "ECS_COMPONENT_DECLARE"
+         EcsTagId       -> "ECS_TAG_DECLARE"
+   in macro <> "(" <> pretty declaration.name.text <> ");"
 
 prettyTaggedUnionDef :: CTaggedUnionDefinition -> Doc ann
 prettyTaggedUnionDef taggedUnion = 
@@ -203,17 +208,25 @@ prettyIntLit value
    | value > 9223372036854775807   = pretty value <> "ULL"
    | otherwise                     = pretty value
 
+-- | E.g. @"Main_Move"@, with @\\@ and @"@ escaped.
+prettyStringLit :: Text -> Doc ann
+prettyStringLit text =
+   let escaped = T.replace "\"" "\\\"" (T.replace "\\" "\\\\" text)
+   in "\"" <> pretty escaped <> "\""
+
 prettyExpr :: CExpr -> Doc ann
 prettyExpr = \case
    CVar name             -> pretty name
    CIntLit int           -> prettyIntLit int
    CFloatLit float       -> pretty float
-   CInvoke caller args   -> prettyExpr caller <> encloseSep "(" ")" ", " (map prettyCArg args)
+   CStringLit text       -> prettyStringLit text
+   CInvoke caller args   -> prettyExpr caller <> parens (commaSeparated (map prettyCArg args))
    CBinary op left right -> prettyOperand left <+> prettyBinOp op <+> prettyOperand right
    CUnary op operand     -> prettyUnOp op <> prettyOperand operand
    CAssign left right    -> prettyExpr left <+> "=" <+> prettyExpr right
    CMember object member -> prettyMemberObject object <> "." <> pretty member
    CCompound compoundType initializers  -> prettyCompound compoundType initializers
+   CInitList elements                   -> bracedList (map prettyExpr elements)
    CConditional condition whenTrue whenFalse -> prettyConditional condition whenTrue whenFalse
 
 -- | A compound literal, e.g. @(Point){ ._0 = x, ._1 = y }@,
@@ -223,8 +236,13 @@ prettyCompound compoundType initializers =
    let typePrefix = maybe mempty prettyCast compoundType
        fields = initializers
          |> map prettyInitializer
-         |> commaSeparated
-   in typePrefix <> "{" <+> fields <+> "}"
+   in typePrefix <> bracedList fields
+
+-- | @{ a, b }@ on one line if it fits, otherwise one element per line.
+bracedList :: [Doc ann] -> Doc ann
+bracedList elements =
+   let separated = concatWith (\left right -> left <> "," <> line <> right) elements
+   in group ("{" <> nest 4 (line <> separated) <> line <> "}")
 
 -- | E.g. @(Point)@.
 prettyCast :: CType -> Doc ann

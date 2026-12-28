@@ -14,7 +14,8 @@ import Xast.Utils.Generic ((|>), unreachableWith)
 data EraseResult = EraseResult
    { programs  :: [Kira]
    , types     :: [KirTypeDef]
-   , ecsTags   :: [KirName]
+   , ecsTags    :: [KirName]  -- ^ zero-sized @Tag and @Singleton types: they have no data
+   , singletons :: [KirName]  -- ^ every @Singleton type, with data or without
    }
 
 eraseZeroSized :: [Kira] -> [KirTypeDef] -> EraseResult
@@ -37,14 +38,18 @@ eraseZeroSized kira typeDefs =
                , mods = typeDef.mods
                }
        tags = zeroTypeDefs
-         |> filter isTag
+         |> filter (\typeDef -> isTag typeDef || isSingleton typeDef)
+         |> map (.name)
+       singletons = typeDefs
+         |> filter isSingleton
          |> map (.name)
        erasedKira = L.forEach kira (eraseProgram context)
 
    in EraseResult 
-      { programs  = erasedKira
-      , types     = erasedTypeDefs
-      , ecsTags   = tags
+      { programs   = erasedKira
+      , types      = erasedTypeDefs
+      , ecsTags    = tags
+      , singletons = singletons
       }
 
 -- | What the erasure of one function did to its signature.
@@ -204,11 +209,7 @@ erasedBindingIds zstNames bindings = zip [0 ..] bindings
 
 eraseBinding :: S.Set KirName -> KirBinding -> KirBinding
 eraseBinding zstNames binding
-   | isZeroSized zstNames binding.bindType = KirBinding
-      { bindType   = TyTuple []
-      , bindSrc    = binding.bindSrc
-      , bindAccess = binding.bindAccess
-      }
+   | isZeroSized zstNames binding.bindType = binding { bindType = TyTuple [] }
    | otherwise = binding
 
 -- | Erases a list of instructions in order, threading the environment:

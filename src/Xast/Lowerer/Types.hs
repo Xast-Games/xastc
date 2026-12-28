@@ -144,6 +144,9 @@ isTag typeDef = typeDef.mods
       _      -> False
    )
 
+isSingleton :: KirTypeDef -> Bool
+isSingleton typeDef = ModSingleton `elem` typeDef.mods
+
 isUnitStruct :: KirTypeDef -> Bool
 isUnitStruct td = case td.ctors of
    [single] -> null single.fields
@@ -281,6 +284,7 @@ data KirBinding = KirBinding
    { bindType    :: Type
    , bindSrc     :: KirBindingSrc
    , bindAccess  :: BindingAccess
+   , component   :: KirName  -- ^ the type of the term, kept when a zero-sized type is erased
    }
    deriving Show
 

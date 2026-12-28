@@ -17,7 +17,7 @@ import Xast.Lowerer.Monad (Lowerer, freshKirLocalId, freshKirName)
 import Xast.Lowerer.Mono (monoType, tupleCtor)
 import Xast.Lowerer.Types
 import Xast.SemAnalyzer.Systems (ResultSlot (..), slotComponents, splitResult, systemSlots)
-import Xast.Utils.Generic (todoAt__, unreachableWith)
+import Xast.Utils.Generic (todo__, todoAt__, unreachableWith)
 
 lowerSystem
    :: Module
@@ -71,8 +71,11 @@ systemTerms systemDef =
 lowerBinding :: S.Set KirBindingId -> (KirBindingId, (KirBindingSrc, Type)) -> Lowerer KirBinding
 lowerBinding writtenIds (bindingId, (source, termType)) = do
    bindingType <- monoType termType
+   component <- case bindingType of
+      TyCon qualified -> pure (KirName qualified.name.inner)
+      _               -> todo__ "query terms that are not named types"
    let access = if bindingId `S.member` writtenIds then AccessWrite else AccessRead
-   return KirBinding { bindType = bindingType, bindSrc = source, bindAccess = access }
+   return KirBinding { bindType = bindingType, bindSrc = source, bindAccess = access, component = component }
 
 -- | Every write of a system: the components its group slots name, then its @*@ resources.
 systemWrites :: SystemDef -> [SystemWrite]

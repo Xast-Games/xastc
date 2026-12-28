@@ -107,8 +107,9 @@ xastc dump STAGE [DIR]       print one stage: parsed, desugared, kira or c  (-m 
     - [ ] Integer overflow: abort in debug, wrap in release; `wrapping*`, `saturating*`, `checked*` in `Std.Num`; division by zero always aborts (`docs/semantics.md`, 3)
     - [x] A system loops over every entity of a table (`docs/app.md`, 4)
     - [x] A system writes its result slots: several components of its group and its `*R` resources; a system of singletons runs once, without the loop
-    - [ ] Registering Flecs systems and running a world
-    - [ ] `@Tag` and `@Singleton` as Flecs tags and singletons, with their errors (`docs/app.md`, 3)
+    - [x] Registering Flecs components, tags, singletons and systems: `xast_register` (`docs/app.md`, 3)
+    - [ ] Running a world: the generated `main` and the pipelines of `[app]` (`docs/app.md`, 2)
+    - [x] `@Tag` and `@Singleton` as Flecs tags and singletons, with their errors (`docs/app.md`, 3)
     - [ ] Flecs terms for `?T`, `!T` and `$T`
     - [ ] Boxing of recursive types
     - [ ] Clones, drops and loops

@@ -146,7 +146,7 @@ generate :: AnalysisResult -> Generated
 generate analysis =
    let (lowered, typeDefs, intrinsicDefs) = lowerPrograms analysis
        erased = eraseZeroSized lowered typeDefs
-       programs = codegen erased.programs erased.types erased.ecsTags intrinsicDefs
+       programs = codegen erased.programs erased.types erased.ecsTags erased.singletons intrinsicDefs
    in Generated { kira = erased.programs, programs = programs }
 
 -- | Every module outside Std implicitly imports Std.Prelude.

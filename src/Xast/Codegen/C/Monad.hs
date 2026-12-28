@@ -4,11 +4,12 @@ import Control.Monad.Identity (Identity)
 import Control.Monad.Reader (ReaderT (runReaderT))
 
 import Xast.Codegen.C.Types (EcsTag)
-import Xast.Lowerer.Types (KirTypeDef, KirIntrinsicDef)
+import Xast.Lowerer.Types (KirName, KirTypeDef, KirIntrinsicDef)
 
 data CCodegenEnv = CCodegenEnv
    { types      :: [KirTypeDef]
-   , ecsTags    :: [EcsTag] 
+   , ecsTags    :: [EcsTag]   -- ^ ECS types without data
+   , singletons :: [KirName]  -- ^ ECS types with the singleton trait
    , intrinsics :: [KirIntrinsicDef]  -- ^ intrinsic instances the program uses
    }
    deriving Show

@@ -17,6 +17,7 @@ import Xast.Pipeline (Generated (..), generate)
 tests :: Test
 tests = TestList
    [ TestLabel "Systems" systemTests
+   , TestLabel "Registration" registrationTests
    , TestLabel "an integer is printed as is" $ TestCase $
       assertPrints (CIntLit 42) "42"
 
@@ -99,13 +100,60 @@ systemSource = sourceOf systemDeclarations
 
 -- | The C of module @T@ with the declarations.
 sourceOf :: [Text] -> IO Text
-sourceOf declarations = Analyzer.analyze (Analyzer.inModule declarations) >>= \case
+sourceOf = generatedFile "src/T.h"
+
+-- | One generated file of module @T@ with the declarations, e.g. @xast_register.h@.
+generatedFile :: FilePath -> [Text] -> IO Text
+generatedFile path declarations = Analyzer.analyze (Analyzer.inModule declarations) >>= \case
    Left errors    -> assertFailure ("unexpected errors: " <> show errors)
    Right analysis ->
       let programs = (generate analysis).programs
-      in case filter (\program -> program.path == "src/T.h") programs of
+      in case filter (\program -> program.path == path) programs of
          [program] -> pure (T.pack (show (prettyProgram program)))
-         _         -> assertFailure ("no module T in " <> show (map (.path) programs))
+         _         -> assertFailure ("no " <> path <> " in " <> show (map (.path) programs))
+
+registrationTests :: Test
+registrationTests = TestList
+   [ TestLabel "a tag is declared in the registration, not with the types" $ TestCase $ do
+      types <- generatedFile "xast_types.h" registeredDeclarations
+      assertBool "a tag among the types" (not ("ECS_TAG" `T.isInfixOf` types))
+      assertRegistrationHas "ECS_TAG_DECLARE(T_Enemy);"
+      assertRegistrationHas "ECS_TAG_DEFINE(world, T_Enemy);"
+
+   , TestLabel "a component of a query is declared and defined" $ TestCase $ do
+      assertRegistrationHas "ECS_COMPONENT_DECLARE(T_Pos);"
+      assertRegistrationHas "ECS_COMPONENT_DEFINE(world, T_Pos);"
+
+   , TestLabel "a singleton gets the trait, by its id or its name" $ TestCase $ do
+      assertRegistrationHas "ecs_add_id(world, ecs_id(T_Gravity), EcsSingleton);"
+      assertRegistrationHas "ecs_add_id(world, T_Console, EcsSingleton);"
+
+   , TestLabel "the terms of a system follow its bindings" $ TestCase $
+      assertRegistrationHas ".query.terms = { { .id = ecs_id(T_Pos) }, { .id = T_Enemy }, { .id = T_Console }, { .id = ecs_id(T_Gravity) } }"
+
+   , TestLabel "a system runs every frame" $ TestCase $
+      assertRegistrationHas ".name = \"T_Fall\", .add = ecs_ids(ecs_dependson(EcsOnUpdate))"
+
+   , TestLabel "the registration includes the modules of its systems" $ TestCase $
+      assertRegistrationHas "#include \"src/T.h\""
+   ]
+
+-- | A component, a tag, and singletons with and without data.
+registeredDeclarations :: [Text]
+registeredDeclarations =
+   [ "@Pod type Pos = Pos { x : Int };"
+   , "@Tag type Enemy = Enemy;"
+   , "@Singleton type Console = Console;"
+   , "@Singleton @Pod type Gravity = Gravity { g : Int };"
+   , "system Fall #(Pos, Enemy) | *Console, Gravity -> (Pos, Console);"
+   , "system Fall pos enemy | console gravity = (Pos { x = pos.x + gravity.g }, console);"
+   ]
+
+assertRegistrationHas :: Text -> Assertion
+assertRegistrationHas expected = do
+   source <- generatedFile "xast_register.h" registeredDeclarations
+   let flat = T.unwords (T.words source)
+   assertBool ("no `" <> T.unpack expected <> "` in\n" <> T.unpack source) (expected `T.isInfixOf` flat)
 
 assertSystemHas :: Text -> Assertion
 assertSystemHas expected = do

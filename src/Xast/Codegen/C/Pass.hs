@@ -29,15 +29,17 @@ codegen
    :: [Kira] 
    -> [KirTypeDef]
    -> [EcsTag]
+   -> [KirName]  -- ^ the singletons
    -> [KirIntrinsicDef]
    -> [CProgram]
-codegen kira typeDefs ecsTags intrinsicDefs = 
-   let env = CCodegenEnv typeDefs ecsTags intrinsicDefs
+codegen kira typeDefs ecsTags singletons intrinsicDefs = 
+   let env = CCodegenEnv typeDefs ecsTags singletons intrinsicDefs
+       definedIn = functionModules kira
        generated = do
-         types    <- codegenTypeDefs
-         let definedIn = functionModules kira
-         programs <- forM kira (codegenOne definedIn)
-         return (types : programs)
+         types        <- codegenTypeDefs
+         programs     <- forM kira (codegenOne definedIn)
+         registration <- codegenRegistration kira
+         return (types : programs ++ [registration])
    in runIdentity (runCodegen generated env)
 
 typeDefsFilename :: FilePath
@@ -47,7 +49,6 @@ codegenTypeDefs :: CCodegen CProgram
 codegenTypeDefs = do
    env <- ask
 
-   let tagDeclarations = env.ecsTags |> map CTagDef
    let typeDeclarations = 
          L.forFlat (inDependencyOrder env.types) $ \td -> if
             | isPlainStruct td -> codegenStruct td
@@ -61,8 +62,95 @@ codegenTypeDefs = do
    return CProgram 
       { path = typeDefsFilename
       , includes = []
-      , declarations = tagDeclarations ++ typeDeclarations ++ intrinsicFunctions
+      , declarations = typeDeclarations ++ intrinsicFunctions
       } 
+
+-- #### Registration in the ECS ####
+
+registrationFilename :: FilePath
+registrationFilename = "xast_register.h"
+
+-- | Defines the ids of the ECS types, marks the singletons and registers every
+--   system, in the order of its module. The host or the generated @main@ calls it.
+codegenRegistration :: [Kira] -> CCodegen CProgram
+codegenRegistration kira = do
+   env <- ask
+   let systems = concatMap (.systems) kira
+       tags = env.ecsTags
+       termComponents =
+         [ binding.component
+         | system <- systems
+         , binding <- system.bindings
+         , not (isUnitType binding.bindType)
+         ]
+       singletonComponents = filter (`notElem` tags) env.singletons
+       components = L.dedup (termComponents ++ singletonComponents)
+       declarations =
+         map (CEcsDeclare . EcsDeclaration EcsComponentId) components
+            ++ map (CEcsDeclare . EcsDeclaration EcsTagId) tags
+       body =
+         map (defineEcsId "ECS_COMPONENT_DEFINE") components
+            ++ map (defineEcsId "ECS_TAG_DEFINE") tags
+            ++ map (markSingleton tags) env.singletons
+            ++ map registerSystem systems
+       register = CFunction
+         { linkage = CExternal
+         , ty      = CVoid
+         , name    = "xast_register"
+         , args    = [CFuncArg { ty = CPointer (CStruct "ecs_world_t"), name = "world" }]
+         , body    = body
+         }
+       includes = [ moduleHeader program.moduleName | program <- kira, not (null program.systems) ]
+   return CProgram
+      { path         = registrationFilename
+      , includes     = includes
+      , declarations = declarations ++ [CFunc register]
+      }
+
+-- | E.g. @ECS_COMPONENT_DEFINE(world, Main_Pos);@.
+defineEcsId :: Text -> KirName -> CStmt
+defineEcsId macro name = CExprStmt (callNamed macro [worldVar, CVar name.text])
+
+-- | E.g. @ecs_add_id(world, ecs_id(Main_Gravity), EcsSingleton);@.
+markSingleton :: [EcsTag] -> KirName -> CStmt
+markSingleton tags name =
+   let ecsIdOf = if name `elem` tags then CVar name.text else ecsComponentId name
+   in CExprStmt (callNamed "ecs_add_id" [worldVar, ecsIdOf, CVar "EcsSingleton"])
+
+-- | Registers a system in the phase of every frame, with one term per binding.
+registerSystem :: KirSystem -> CStmt
+registerSystem system =
+   let systemName = cFunctionName system.name
+       everyFrame = callNamed "ecs_ids" [callNamed "ecs_dependson" [CVar "EcsOnUpdate"]]
+       entityDescription = CCompound
+         { compoundType = Just (CStruct "ecs_entity_desc_t")
+         , initializers = [("name", CStringLit systemName), ("add", everyFrame)]
+         }
+       entity = callNamed "ecs_entity_init" [worldVar, CUnary AddrOf entityDescription]
+       terms = L.forEach system.bindings $ \binding ->
+         CCompound { compoundType = Nothing, initializers = [("id", termId binding)] }
+       termInitializers = [ ("query.terms", CInitList terms) | not (null terms) ]
+       systemDescription = CCompound
+         { compoundType = Just (CStruct "ecs_system_desc_t")
+         , initializers = [("entity", entity)] ++ termInitializers ++ [("callback", CVar systemName)]
+         }
+   in CExprStmt (callNamed "ecs_system_init" [worldVar, CUnary AddrOf systemDescription])
+
+-- | A type without data is its own id; a component has an id of its own.
+termId :: KirBinding -> CExpr
+termId binding
+   | isUnitType binding.bindType = CVar binding.component.text
+   | otherwise                   = ecsComponentId binding.component
+
+-- | E.g. @ecs_id(Main_Pos)@.
+ecsComponentId :: KirName -> CExpr
+ecsComponentId name = callNamed "ecs_id" [CVar name.text]
+
+callNamed :: Text -> [CExpr] -> CExpr
+callNamed name arguments = CInvoke (CVar name) (map CExprArg arguments)
+
+worldVar :: CExpr
+worldVar = CVar "world"
 
 -- | Type definitions with every type after the types of its fields, as C needs.
 --   E.g. for
