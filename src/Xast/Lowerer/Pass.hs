@@ -14,6 +14,7 @@ import Xast.Lowerer.Monad (Lowerer, runLowerer)
 import Xast.Lowerer.Mono (drainTypes, requestTagTypes, substituteTypeParams, mangle, lookupFunctionTemplate)
 import Xast.Lowerer.Types
 import Xast.SemAnalyzer.Types (AnalysisResult (..))
+import Xast.Utils.Generic (unreachableWith)
 
 lowerPrograms :: AnalysisResult -> ([Kira], [KirTypeDef], [KirIntrinsicDef])
 lowerPrograms analysis =
@@ -71,7 +72,10 @@ lowerProgram program = do
          , funcImpl.name `S.notMember` genericFunctions
          ]
 
-   systems   <- forM systemImpls (lowerSystem program.moduleDef.name)
+   let systemDefs = M.fromList [ (systemDef.name, systemDef) | StmtSystem (SysDef systemDef) <- program.stmts ]
+   systems   <- forM systemImpls $ \impl ->
+      let systemDef = M.findWithDefault (unreachableWith "a system implementation without a definition") impl.name systemDefs
+      in lowerSystem program.moduleDef.name systemDef impl
    functions <- forM funcImpls $ \impl ->
       let name = KirName (namespacedName program.moduleDef.name impl.name)
       in lowerFunction name impl

@@ -244,7 +244,11 @@ codegenSystem system = do
          , count    = CMember (CUnary Deref (CVar "it")) "count"
          , loopBody = entityDecls ++ bodyStmts
          }
-   let body = fieldDecls ++ [entityLoop]
+   -- a query of singletons only is called once, with a count of 0
+   let queriesEntities = any (isEntityBinding . snd) indexedBindings
+   let body = if queriesEntities
+         then fieldDecls ++ [entityLoop]
+         else fieldDecls ++ bodyStmts
 
    return CFunction {..}
 
@@ -253,6 +257,11 @@ systemInstructions :: KirBlock -> [KirInstruct]
 systemInstructions block = case block.term of
    KirReturn Nothing -> block.instructs
    KirReturn (Just _) -> unreachableWith "a system returns a value"
+
+isEntityBinding :: KirBinding -> Bool
+isEntityBinding binding = case binding.bindSrc of
+   SrcEntity    -> True
+   SrcSingleton -> False
 
 -- | The counter of the loop over the entities of a table.
 entityIndex :: Text

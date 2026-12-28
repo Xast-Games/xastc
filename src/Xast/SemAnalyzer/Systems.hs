@@ -63,7 +63,8 @@ data ResultSlot
       , group  :: QueriedEntity
       }
    | ResourceSlot
-      { resource :: Type  -- ^ a @*@ resource, handed back
+      { position :: Int   -- ^ among the resources after @|@, counted from 0
+      , resource :: Type  -- ^ a @*@ resource
       }
    deriving (Eq, Show)
 
@@ -72,8 +73,8 @@ systemSlots :: SystemDef -> [ResultSlot]
 systemSlots systemDef =
    let groupSlots = zipWith GroupSlot [1 ..] systemDef.entities
        resourceSlots =
-         [ ResourceSlot resource.node.ty
-         | resource <- systemDef.singletons
+         [ ResourceSlot position resource.node.ty
+         | (position, resource) <- zip [0 ..] systemDef.singletons
          , resource.node.mark == Take
          ]
    in groupSlots ++ resourceSlots
@@ -103,17 +104,21 @@ checkSlot location name (slot, slotType) = case slot of
       problems <- groupSlotProblems group slotType
       forM_ problems $ \problem ->
          errSem (SEInvalidGroupSlot location name number problem)
-   ResourceSlot resource ->
+   ResourceSlot _ resource ->
       when (slotType /= resource) $
          errSem (SEInvalidResourceSlot location name resource slotType)
+
+-- | The components a group slot writes: none for @()@, the elements of a tuple, or the slot itself.
+slotComponents :: Type -> [Type]
+slotComponents = \case
+   TyTuple elements -> elements
+   single           -> [single]
 
 -- | A group slot is @()@, one component of the group, or a tuple of its components.
 groupSlotProblems :: QueriedEntity -> Type -> SemAnalyzer [GroupSlotProblem]
 groupSlotProblems group slotType = do
    let queried = map (.node) group.types
-       written = case slotType of
-         TyTuple elements -> elements
-         single           -> [single]
+       written = slotComponents slotType
    problems <- forM (zip written (inits written)) $ \(writtenType, earlier) ->
       writtenTypeProblem queried earlier writtenType
    return (catMaybes problems)

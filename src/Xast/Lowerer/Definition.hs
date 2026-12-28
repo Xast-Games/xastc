@@ -3,56 +3,151 @@
 module Xast.Lowerer.Definition where
 
 import qualified Data.Map as M
+import qualified Data.Set as S
+import qualified Xast.Utils.List as L
 
 import Control.Monad (forM, when)
 
-import Data.Maybe (isJust)
+import Data.List (elemIndex)
+import Data.Maybe (fromMaybe)
 
 import Xast.AST
-import Xast.Lowerer.Match (lowerMatchTo, patTy)
-import Xast.Lowerer.Monad (Lowerer, freshKirLocalId)
-import Xast.Lowerer.Mono (monoType)
+import Xast.Lowerer.Match (lowerMatchTo)
+import Xast.Lowerer.Monad (Lowerer, freshKirLocalId, freshKirName)
+import Xast.Lowerer.Mono (monoType, tupleCtor)
 import Xast.Lowerer.Types
+import Xast.SemAnalyzer.Systems (ResultSlot (..), slotComponents, splitResult, systemSlots)
 import Xast.Utils.Generic (todoAt__, unreachableWith)
 
-lowerSystem :: Module -> SystemImpl LivenessAnalyzed -> Lowerer KirSystem
-lowerSystem module' impl = do
-   when (isJust impl.with) $
-      todoAt__ impl.location.pos "`with` entities in systems"
+lowerSystem
+   :: Module
+   -> SystemDef                     -- ^ the signature: its query, resources and result slots
+   -> SystemImpl LivenessAnalyzed
+   -> Lowerer KirSystem
+lowerSystem module' systemDef impl = do
+   when (length systemDef.entities > 1) $
+      todoAt__ impl.location.pos "systems over several query groups"
 
-   when (length impl.entities /= 1) $
-      todoAt__ impl.location.pos "systems over no entity or over several entities"
+   let writes = systemWrites systemDef
+       writtenIds = S.fromList (map (.binding) writes)
+   bindings <- forM (zip (map KirBindingId [0 ..]) (systemTerms systemDef)) (lowerBinding writtenIds)
 
-   let EntityPattern rawBindings = head impl.entities
-   let mkBinding bindingId (EntPatBinding pattern' access) =
-         (bindingId, KirBinding
-            { bindType   = patTy pattern'
-            , bindSrc    = SrcEntity
-            , bindAccess = access
-            })
-
-   indexedBindings <- forM (zipWith mkBinding (map KirBindingId [0..]) rawBindings) $ \(bindingId, binding) -> do
-      bindingType <- monoType binding.bindType
-      return (bindingId, binding { bindType = bindingType })
-   let env = M.fromList
+   -- the parameters of the implementation are the terms, in the same order
+   let entityPatterns = L.forFlat impl.entities $ \(EntityPattern entityBindings) ->
+         map (.pat) entityBindings
+       resourcePatterns = fromMaybe [] impl.with
+       env = M.fromList
          [ (localId, KirBindingRef bindingId)
-         | (bindingId, (pattern', _)) <- zip (map fst indexedBindings) (map (\(EntPatBinding entityPattern access) -> (entityPattern, access)) rawBindings)
+         | (bindingId, pattern') <- zip (map KirBindingId [0 ..]) (entityPatterns ++ resourcePatterns)
          , Just (ResLocal localId) <- [(patAnnotation pattern').res]
          ]
 
-   (target, targetTy) <- case [(bindingId, binding.bindType) | (bindingId, binding) <- indexedBindings, binding.bindAccess == AccessWrite] of
-      [pair] -> pure pair
-      _      -> todoAt__ impl.location.pos "systems that do not write exactly one binding"
-
-   bodyInstrs <- case impl.body of
-      ExpMatch _ match -> lowerMatchTo env targetTy (DestBinding target) match
-      _ -> todoAt__ impl.location.pos "system bodies other than a `match`"
+   match <- case impl.body of
+      ExpMatch _ bodyMatch -> pure bodyMatch
+      _ -> unreachableWith "a system body is not a `match`"
+   bodyInstrs <- lowerSystemBody env (exprAnnotation impl.body).ty writes match
 
    let name = KirName (namespacedName module' impl.name)
-   let bindings = map snd indexedBindings
    let body = KirBlock { instructs = bodyInstrs, term = KirReturn Nothing }
 
    return KirSystem {..}
+
+-- | A binding the result of a system writes, and where its value is in the result.
+data SystemWrite = SystemWrite
+   { binding :: KirBindingId
+   , path    :: [Int]  -- ^ tuple elements from the result to the value; empty for the whole result
+   }
+   deriving Show
+
+-- | The terms of a system's query, in order: the components of each group, then the resources.
+systemTerms :: SystemDef -> [(KirBindingSrc, Type)]
+systemTerms systemDef =
+   let components = L.forFlat systemDef.entities $ \group ->
+         map (\component -> (SrcEntity, component.node)) group.types
+       resources = L.forEach systemDef.singletons $ \resource ->
+         (SrcSingleton, resource.node.ty)
+   in components ++ resources
+
+lowerBinding :: S.Set KirBindingId -> (KirBindingId, (KirBindingSrc, Type)) -> Lowerer KirBinding
+lowerBinding writtenIds (bindingId, (source, termType)) = do
+   bindingType <- monoType termType
+   let access = if bindingId `S.member` writtenIds then AccessWrite else AccessRead
+   return KirBinding { bindType = bindingType, bindSrc = source, bindAccess = access }
+
+-- | Every write of a system: the components its group slots name, then its @*@ resources.
+systemWrites :: SystemDef -> [SystemWrite]
+systemWrites systemDef =
+   let slots = systemSlots systemDef
+       slotTypes = splitResult (length slots) systemDef.retType.node
+       slotPath index = if length slots == 1 then [] else [index]
+       groupOffsets = scanl (+) 0 [ length group.types | group <- systemDef.entities ]
+       componentCount = last groupOffsets
+   in L.forFlat (zip3 [0 ..] slots slotTypes) $ \(index, slot, slotType) -> case slot of
+         GroupSlot number group ->
+            groupWrites (slotPath index) (groupOffsets !! (number - 1)) group slotType
+         ResourceSlot position _ ->
+            [SystemWrite (KirBindingId (componentCount + position)) (slotPath index)]
+
+-- | The components a group slot writes, each with the binding of its term.
+groupWrites
+   :: [Int]          -- ^ the path to the slot
+   -> Int            -- ^ the binding of the first component of the group
+   -> QueriedEntity
+   -> Type           -- ^ the type of the slot
+   -> [SystemWrite]
+groupWrites slotPath firstBinding group slotType =
+   let components = slotComponents slotType
+       queried = map (.node) group.types
+       elementPath element = if length components == 1 then slotPath else slotPath ++ [element]
+   in L.forMaybe (zip [0 ..] components) $ \(element, component) -> do
+         position <- elemIndex component queried
+         Just (SystemWrite (KirBindingId (firstBinding + position)) (elementPath element))
+
+-- | A result that is one write goes straight to its binding; any other is
+--   computed first, then each written value is read out of it and stored.
+lowerSystemBody
+   :: M.Map LocalId KirValue
+   -> Type             -- ^ the result type of the body
+   -> [SystemWrite]
+   -> Match LivenessAnalyzed
+   -> Lowerer [KirInstruct]
+lowerSystemBody env resultType writes match = case writes of
+   [SystemWrite binding []] -> do
+      targetType <- monoType resultType
+      lowerMatchTo env targetType (DestBinding binding) match
+   _ -> do
+      monoResultType <- monoType resultType
+      resultId <- freshKirLocalId
+      matchInstrs <- lowerMatchTo env monoResultType (DestLocal resultId) match
+      storeInstrs <- forM writes (storeWrite resultType (KirLocalRef resultId))
+      return (matchInstrs ++ concat storeInstrs)
+
+storeWrite :: Type -> KirValue -> SystemWrite -> Lowerer [KirInstruct]
+storeWrite resultType result write = do
+   (readInstrs, value, valueType) <- readPath resultType result write.path
+   storedType <- monoType valueType
+   let store = KirStore { ty = storedType, dest = DestBinding write.binding, value = value }
+   return (readInstrs ++ [store])
+
+-- | Reads the element at a path of tuple elements, e.g. @[1, 0]@ for @(a, (b, c))@ gives @b@.
+readPath :: Type -> KirValue -> [Int] -> Lowerer ([KirInstruct], KirValue, Type)
+readPath valueType value = \case
+   [] -> pure ([], value, valueType)
+   index : rest -> case valueType of
+      TyTuple elementTypes -> do
+         let elementType = elementTypes !! index
+         monoElementType <- monoType elementType
+         dst <- freshKirName
+         let readElement = KirField
+               { ty        = monoElementType
+               , src       = value
+               , ctor      = tupleCtor elementTypes
+               , fieldName = tupleFieldName index
+               , dst       = dst
+               }
+         (restInstrs, restValue, restType) <- readPath elementType (KirVar dst) rest
+         return (readElement : restInstrs, restValue, restType)
+      _ -> unreachableWith "a path into a system result that is not a tuple"
 
 lowerFunction :: KirName -> FuncImpl LivenessAnalyzed -> Lowerer KirFunction
 lowerFunction name impl = do

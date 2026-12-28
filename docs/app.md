@@ -120,7 +120,9 @@ void Main_Step(ecs_iter_t* it) {
 }
 ```
 
-A singleton has one value, not an array: its pointer is taken before the loop and is the same for every entity.
+A singleton has one value, not an array: its pointer is taken before the loop and is the same for every entity. A query of singletons only is called once with a count of 0, so such a system has no loop. [implemented]
+
+The result writes its slots: one write goes straight to its binding; otherwise the result is computed first, and each written component and `*R` resource is read out of it and stored to its binding. A zero-sized resource such as `Console` has nothing to store. [implemented]
 
 ## 5. Output to the console [proposed]
 

@@ -73,6 +73,15 @@ systemTests = TestList
    , TestLabel "a system does not return from inside the loop" $ TestCase $ do
       source <- systemSource
       assertBool "a return in the system" (not ("return" `T.isInfixOf` snd (T.breakOn "void T_Step(ecs_iter_t* it) {" source)))
+
+   , TestLabel "a system of singletons runs its body once, without a loop" $ TestCase $ do
+      source <- sourceOf
+         [ "@Singleton @Pod type Gravity = Gravity { g : Int };"
+         , "system Count | *Gravity -> Gravity;"
+         , "system Count | gravity = gravity { g = gravity.g + 1 };"
+         ]
+      assertBool "the singleton is not taken" ("T_Gravity* _b0 = ecs_field(it, T_Gravity, 0);" `T.isInfixOf` source)
+      assertBool "a loop over the entities" (not ("for (" `T.isInfixOf` source))
    ]
 
 -- | A system that reads one component and writes another.
@@ -86,7 +95,11 @@ systemDeclarations =
 
 -- | The C of module @T@ with the system.
 systemSource :: IO Text
-systemSource = Analyzer.analyze (Analyzer.inModule systemDeclarations) >>= \case
+systemSource = sourceOf systemDeclarations
+
+-- | The C of module @T@ with the declarations.
+sourceOf :: [Text] -> IO Text
+sourceOf declarations = Analyzer.analyze (Analyzer.inModule declarations) >>= \case
    Left errors    -> assertFailure ("unexpected errors: " <> show errors)
    Right analysis ->
       let programs = (generate analysis).programs

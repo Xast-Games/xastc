@@ -9,7 +9,7 @@ import Data.Text (Text)
 
 import Test.HUnit
 
-import Xast.AST (Ident (..), Type (..))
+import Xast.AST (BindingAccess (..), Ident (..), Type (..))
 import Xast.Lowerer.EraseZero (EraseResult (..), eraseZeroSized)
 import Xast.Lowerer.Pass (lowerPrograms)
 import Xast.Lowerer.Types
@@ -22,6 +22,7 @@ tests = TestList
    , TestLabel "Fields" fieldTests
    , TestLabel "Records" recordTests
    , TestLabel "Tuples with zero-sized elements" zeroSizedElementTests
+   , TestLabel "Systems" systemTests
    ]
 
 tupleTests :: Test
@@ -386,6 +387,70 @@ isConstruct, isField, isMatch :: KirInstruct -> Bool
 isConstruct = \case { KirConstruct {} -> True; _ -> False }
 isField     = \case { KirField {}     -> True; _ -> False }
 isMatch     = \case { KirMatch {}     -> True; _ -> False }
+
+systemTests :: Test
+systemTests = TestList
+   [ named "components, then resources" $ do
+      system <- lowerSystem fallSystem "T_Fall"
+      assertEqual "sources" ["entity", "entity", "singleton", "singleton"] (map (sourceName . (.bindSrc)) system.bindings)
+
+   , named "written by the result slots" $ do
+      system <- lowerSystem fallSystem "T_Fall"
+      assertEqual "access" [AccessWrite, AccessWrite, AccessWrite, AccessRead] (map (.bindAccess) system.bindings)
+
+   , named "stores in the order of the result" $ do
+      system <- lowerSystem fallSystem "T_Fall"
+      assertEqual "written bindings" [1, 0, 2] (writtenBindings system)
+
+   , named "one write goes straight to its binding" $ do
+      system <- lowerSystem ["system Move #(Pos, Vel) -> Pos;", "system Move pos vel = Pos 1;"] "T_Move"
+      assertEqual "written bindings" [0] (writtenBindings system)
+      assertEqual "tuple reads" 0 (length (filter isField system.body.instructs))
+
+   , named "a system of resources only" $ do
+      system <- lowerSystem ["system Count | *Gravity -> Gravity;", "system Count | gravity = Gravity 1;"] "T_Count"
+      assertEqual "sources" ["singleton"] (map (sourceName . (.bindSrc)) system.bindings)
+      assertEqual "written bindings" [0] (writtenBindings system)
+
+   , named "a system that writes nothing" $ do
+      system <- lowerSystem ["system Look #(Pos) | Gravity -> ();", "system Look pos | gravity = ();"] "T_Look"
+      assertEqual "written bindings" [] (writtenBindings system)
+   ]
+
+-- | Two written components, a written resource and a read one.
+fallSystem :: [Text]
+fallSystem =
+   [ "system Fall #(Pos, Vel) | *Console, Gravity -> ((Vel, Pos), Console);"
+   , "system Fall pos vel | console gravity = ((vel, pos), console);"
+   ]
+
+lowerSystem :: [Text] -> Text -> IO KirSystem
+lowerSystem declarations name = do
+   analysis <- analyzed (Analyzer.ecsTypes ++ declarations)
+   let (kiras, _, _) = lowerPrograms analysis
+   case filter (\system -> system.name.text == name) (concatMap (.systems) kiras) of
+      [system] -> pure system
+      found    -> assertFailure
+         ("expected one system " <> T.unpack name <> ", found " <> show (map (.name.text) found))
+
+-- | The bindings the top level of a system writes, in order.
+writtenBindings :: KirSystem -> [Int]
+writtenBindings system =
+   [ bindingId.inner
+   | instruction <- system.body.instructs
+   , Just bindingId <- [writtenBinding instruction]
+   ]
+
+writtenBinding :: KirInstruct -> Maybe KirBindingId
+writtenBinding = \case
+   KirStore { dest = DestBinding bindingId } -> Just bindingId
+   KirMatch { dest = DestBinding bindingId } -> Just bindingId
+   _                                         -> Nothing
+
+sourceName :: KirBindingSrc -> String
+sourceName = \case
+   SrcEntity    -> "entity"
+   SrcSingleton -> "singleton"
 
 named :: String -> Assertion -> Test
 named label assertion = TestLabel label (TestCase assertion)
