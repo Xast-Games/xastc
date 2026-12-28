@@ -55,6 +55,7 @@ tests = TestList
    , TestLabel "Hand-back"            handBackTests
    , TestLabel "Parameter modes"      parameterModeTests
    , TestLabel "Systems"              systemTests
+   , TestLabel "System signatures"    systemSignatureTests
    ]
 
 acceptedTests :: Test
@@ -991,6 +992,62 @@ systemTests = TestList
       ]
    ]
 
+-- | The types the system tests query: components, a tag and singletons.
+ecsTypes :: [Text]
+ecsTypes =
+   [ "type Pos = Pos Int;"
+   , "type Vel = Vel Int;"
+   , "type Marker = Marker;"
+   , "@Tag type Enemy = Enemy;"
+   , "@Singleton type Console = Console;"
+   , "@Singleton type Gravity = Gravity Int;"
+   ]
+
+systemSignatureTests :: Test
+systemSignatureTests = TestList
+   [ named "written component, tag and written resource" $ assertAnalyzes $ inModule $ ecsTypes ++
+      [ "system Move #(Pos, Vel, Enemy) | *Console -> (Pos, Console);"
+      , "system Move pos vel enemy | console = (pos, console);"
+      ]
+
+   , named "read resource has no slot" $ assertAnalyzes $ inModule $ ecsTypes ++
+      [ "system Fall #(Pos) | Gravity -> Pos;"
+      , "system Fall pos | gravity = pos;"
+      ]
+
+   , named "slot per group, then per written resource" $ assertAnalyzes $ inModule $ ecsTypes ++
+      [ "system Move #(Pos, Vel) #(Vel) | *Console, Gravity -> ((Vel, Pos), (), Console);"
+      , "system Move pos vel, other | console gravity = ((vel, pos), (), console);"
+      ]
+
+   , named "singleton queried as a component" $ assertRejected isSingletonInQuery $ inModule $ ecsTypes ++
+      [ "system Move #(Console) -> ();" ]
+
+   , named "type without data and without a modifier" $ assertRejected isUnmarkedZeroSized $ inModule $ ecsTypes ++
+      [ "system Move #(Marker) -> ();" ]
+
+   , named "resource that is not a singleton" $ assertRejected isResourceNotSingleton $ inModule $ ecsTypes ++
+      [ "system Move | Pos -> ();" ]
+
+   , named "tag as a resource" $ assertRejected isResourceNotSingleton $ inModule $ ecsTypes ++
+      [ "system Move | Enemy -> ();" ]
+
+   , named "written resource without its slot" $ assertRejected isResultSlotCount $ inModule $ ecsTypes ++
+      [ "system Move #(Pos) | *Console -> Pos;" ]
+
+   , named "slot of a component the group does not query" $ assertRejected isNotInGroup $ inModule $ ecsTypes ++
+      [ "system Move #(Pos) -> Vel;" ]
+
+   , named "component written twice" $ assertRejected isWrittenTwice $ inModule $ ecsTypes ++
+      [ "system Move #(Pos, Vel) -> (Pos, Pos);" ]
+
+   , named "tag written" $ assertRejected isWrittenMarker $ inModule $ ecsTypes ++
+      [ "system Move #(Pos, Enemy) -> (Pos, Enemy);" ]
+
+   , named "slot of a written resource with another type" $ assertRejected isInvalidResourceSlot $ inModule $ ecsTypes ++
+      [ "system Move #(Pos) | *Console -> ((), Pos);" ]
+   ]
+
 -- Helpers -------------------------------------------------------------------
 
 -- | Parses the sources and runs the whole semantic analysis on them.
@@ -1308,6 +1365,18 @@ isIntegerOutOfBounds = \case { SETypeCheckError (SEIntegerOutOfBounds {}) -> Tru
 isTypeError = \case { SETypeCheckError (SETypeError {}) -> True; _ -> False }
 isListElementTypeMismatch = \case { SETypeCheckError (SEListElementTypeMismatch {}) -> True; _ -> False }
 isThenElseTypeMismatch = \case { SETypeCheckError (SEThenElseTypeMismatch {}) -> True; _ -> False }
+
+isSingletonInQuery, isUnmarkedZeroSized, isResourceNotSingleton, isResultSlotCount, isInvalidResourceSlot :: SemError -> Bool
+isSingletonInQuery = \case { SESystemError (SESingletonInQuery {}) -> True; _ -> False }
+isUnmarkedZeroSized = \case { SESystemError (SEUnmarkedZeroSized {}) -> True; _ -> False }
+isResourceNotSingleton = \case { SESystemError (SEResourceNotSingleton {}) -> True; _ -> False }
+isResultSlotCount = \case { SESystemError (SEResultSlotCount {}) -> True; _ -> False }
+isInvalidResourceSlot = \case { SESystemError (SEInvalidResourceSlot {}) -> True; _ -> False }
+
+isNotInGroup, isWrittenTwice, isWrittenMarker :: SemError -> Bool
+isNotInGroup = \case { SESystemError (SEInvalidGroupSlot _ _ _ (NotInGroup _)) -> True; _ -> False }
+isWrittenTwice = \case { SESystemError (SEInvalidGroupSlot _ _ _ (WrittenTwice _)) -> True; _ -> False }
+isWrittenMarker = \case { SESystemError (SEInvalidGroupSlot _ _ _ (WrittenMarker _)) -> True; _ -> False }
 
 isInfiniteType, isNotAFunction, isCtorArityMismatch, isFnArityMismatch, isSystemArityMismatch :: SemError -> Bool
 isInfiniteType = \case { SETypeCheckError (SEInfiniteType {}) -> True; _ -> False }

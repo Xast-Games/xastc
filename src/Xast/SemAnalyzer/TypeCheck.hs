@@ -17,7 +17,7 @@ import Xast.SemAnalyzer.Monad
 import Xast.SemAnalyzer.Query
 import Xast.SemAnalyzer.TypeUtils (compareTypes)
 import Xast.SemAnalyzer.Types
-import Xast.SemAnalyzer.Unify (typeOf, withType)
+import Xast.SemAnalyzer.Unify (typeOf)
 import Xast.Utils.Generic ((<--))
 
 typeCheck :: Program Resolved -> SemAnalyzer (Program Typed)
@@ -52,7 +52,7 @@ typeCheckStmt imports (StmtFunc (FnImpl (FuncImpl implLocation functionName patt
    return $ StmtFunc (FnImpl (FuncImpl implLocation functionName typedPatterns typedExpression))
 
 typeCheckStmt imports (StmtSystem (SysImpl (SystemImpl implLocation systemName entityPatterns maybeWith body))) = do
-   (SystemSig _ signatureEntities signatureResult signatureWith) <- fromJust <$> lookupCurrentSystem systemName
+   (SystemSig _ signatureEntities signatureResult signatureSingletons) <- fromJust <$> lookupCurrentSystem systemName
    -- 0) Check expressions integer bounds
    checkIntegerBounds body
 
@@ -74,18 +74,15 @@ typeCheckStmt imports (StmtSystem (SysImpl (SystemImpl implLocation systemName e
    let typedEntityPatterns = map fst entityResults
    let entityVarMaps = concatMap snd entityResults
 
-   -- 2) match `with` patterns and `with` types count
-   (typedWith, withVarsList) <- case (maybeWith, signatureWith) of
-      (Nothing, _) -> pure (Nothing, [])
-      (Just withPatterns, Just withTypes) -> do
-         unless (length withPatterns == length withTypes) $
-            errSem (SESystemArityMismatch implLocation systemName (length withTypes) (length withPatterns))
-         inferred <- zipWithM (inferPattern imports) (map withType withTypes) withPatterns
-         let (typedWithPatterns, varMaps) = unzip inferred
-         return (Just typedWithPatterns, varMaps)
-      (Just withPatterns, Nothing) -> do
-         errSem (SESystemArityMismatch implLocation systemName 0 (length withPatterns))
-         inferred <- mapM (inferPattern imports TyInvalid) withPatterns
+   -- 2) match `with` patterns and singleton types count
+   let singletonTypes = map ((.ty) . (.node)) signatureSingletons
+   (typedWith, withVarsList) <- case maybeWith of
+      Nothing -> pure (Nothing, [])
+      Just withPatterns -> do
+         unless (length withPatterns == length singletonTypes) $
+            errSem (SESystemArityMismatch implLocation systemName (length singletonTypes) (length withPatterns))
+         let patternTypes = singletonTypes ++ repeat TyInvalid
+         inferred <- zipWithM (inferPattern imports) patternTypes withPatterns
          let (typedWithPatterns, varMaps) = unzip inferred
          return (Just typedWithPatterns, varMaps)
 

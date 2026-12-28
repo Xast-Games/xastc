@@ -1,0 +1,153 @@
+# Applications: pipelines, systems and the generated `main`
+
+**Status:** design. The loop over the entities of a table is implemented; the rest is not.
+**See also:** [uniqueness-ecs.md](uniqueness-ecs.md), which defines resources and systems in the ownership model.
+
+Each item is marked:
+
+- **[decided]**: agreed in the design discussion.
+- **[proposed]**: follows from the decided parts, not yet confirmed.
+- **[open]**: needs a decision before it can be built.
+
+## 1. Two kinds of output
+
+A Xast program has no `fn main`. It is a set of systems, and something outside it runs them. [decided]
+
+- **A library** (`.so`): exports its systems and the pipelines they belong to. The host, such as XastGE, adds them to its scheduler as one unit. [decided]
+- **A standalone program**: `xast.toml` describes the pipelines (section 2), and the compiler generates `int main()`. It creates the world, registers the components and the systems, creates the resources and runs the pipelines until the program stops. [decided]
+
+Both read the same description, so a program can be built either way. [proposed]
+
+## 2. The `[app]` table [decided]
+
+```toml
+[app]
+workers = 4                          # threads of the scheduler
+
+[[app.pipeline]]
+name    = "setup"
+run     = "once"
+systems = ["SpawnShapes"]
+
+[[app.pipeline]]
+name    = "update"
+run     = "every-frame"
+systems = ["Move", "Collide", { name = "PrintPositions", after = ["Collide"] }]
+
+[[app.pipeline]]
+name    = "physics"
+run     = { fixed = 60 }
+after   = "update"
+systems = ["Integrate"]
+
+[[app.pipeline]]
+name     = "render"
+run      = "every-frame"
+after    = "physics"
+schedule = "sequential"
+thread   = "main"
+systems  = ["BeginFrame", "DrawWorld", "DrawUi", "EndFrame"]
+
+[[app.pipeline]]
+name    = "shutdown"
+run     = "at-exit"
+systems = ["CloseWindow"]
+
+[app.stop]
+when = "Quit"                        # the loop ends when the singleton Quit exists
+# frames = 100                       # or after a number of frames, for tests
+
+[app.resources]
+Gravity = { g = 1 }                  # singletons created at the start
+```
+
+A pipeline:
+
+| Key | Meaning |
+|---|---|
+| `name` | The name other pipelines refer to in `after`. |
+| `run` | `"once"` before the first frame, `"every-frame"`, `{ fixed = N }` for N steps a second with an accumulated time, or `"at-exit"` after the last frame. |
+| `after` | The pipeline runs after this one in each frame. Without it, pipelines run in the order of the file. |
+| `schedule` | `"parallel"` (the default) or `"sequential"`. |
+| `thread` | `"main"`: the thread that owns the window and the GPU context. Graphics APIs such as OpenGL and Raylib accept calls only from it. It implies `"sequential"`. |
+| `systems` | The systems of the pipeline, each a name or `{ name, after }`. |
+
+The order of `systems`:
+
+- in a sequential pipeline it is the exact order;
+- in a parallel pipeline the compiler finds the systems that may run together, because it knows what each one reads and writes (`#(Pos, Velocity) -> Pos`, `| *Console`). The list gives the order between two systems that conflict. `after` orders two systems that do not conflict over data but must still run in an order, such as a print after the computation it shows.
+
+Parallelism is a proof of the compiler, never a promise of the author: a pipeline gets no `parallel = true` for a single system, and two conflicting systems are never run together. [decided] An explicit check that a set of systems runs in parallel, an error when they conflict, is the `@Parallel` check of [uniqueness-implementation.md](uniqueness-implementation.md), step 9. [proposed]
+
+The stop: `when` names a singleton whose existence ends the loop after the current frame, and `frames` ends it after a number of frames. The `at-exit` pipelines run after either. [decided]
+
+## 3. Tags, singletons and components in Flecs [decided]
+
+A type of zero size has no C type, so Flecs can hold it only as a tag. Its kind comes from its modifier, not from its size:
+
+| Xast | Flecs | Created by | Used as |
+|---|---|---|---|
+| `@Tag type Enemy = Enemy;` | `ECS_TAG` | adding it to an entity | a marker of entities |
+| `@Singleton type Quit = Quit;` | `ECS_TAG` with the `EcsSingleton` trait | `ecs_singleton_add` (`[app.resources]` or a system) | a resource `\| Quit`, one per world |
+| `@Singleton @Permanent type Console = Console;` | nothing | nobody: it always exists | a resource `\| *Console` that orders effects |
+| `@Singleton type Time = Time { dt : Float };` | `ECS_COMPONENT` with the `EcsSingleton` trait | `ecs_singleton_set` | a resource with data |
+| a type with fields, no modifier | `ECS_COMPONENT` | `spawn` | a component of entities |
+
+- Both `@Tag` and `@Singleton` on one type is an error. In Flecs a singleton tag is a tag, but in Xast they are different things: a marker of many entities and the one resource of a world.
+- A zero-sized type used as a component or a resource without either modifier is an error, with the hint: add `@Tag` for a marker of entities, or `@Singleton` for a resource.
+- `@Permanent` marks a resource that is never removed, such as `Console` and `Commands`. It is allowed only on a zero-sized `@Singleton`; on a type with fields, or without `@Singleton`, it is an error. Such a value has no bytes, so nothing creates it, in a standalone program or in a library: the query of a system gets no term for it, and the type exists only for the compiler, which orders the systems by it. A library still exports which of its systems write it, so that the host does not run them together. [decided]
+- A resource that only Std may create, such as `Console`, is exported without its constructor (`exports { Console, printInt }`), so another module cannot forge it by writing `Console`. [decided]
+- A singleton used as a component of an entity is an error. Flecs 4.1 rejects it too, at run time: the `EcsSingleton` trait allows a singleton only on itself (`CONSTRAINT_VIOLATED`).
+
+A system names a singleton in its query as an ordinary term. The trait makes Flecs match it on the singleton entity; the `$` syntax of older versions is removed in Flecs 4.1. A tag has no data, so the system reads no field for it: the term only requires the resource to exist.
+
+The checks of the modifiers and of system signatures are implemented (`SemAnalyzer/Declare.hs`, `SemAnalyzer/Systems.hs`); Flecs registration of tags and singletons is not, and `@Permanent` is not parsed.
+
+## 4. A system in C
+
+Flecs calls a system once per table, the group of entities with the same components, and `ecs_field` gives an array with an element for each entity of the table. The generated function takes the arrays once and loops over the entities: [decided, implemented]
+
+```c
+void Main_Step(ecs_iter_t* it) {
+    Main_Pos* _f0 = ecs_field(it, Main_Pos, 0);
+    Main_Velocity* _f1 = ecs_field(it, Main_Velocity, 1);
+    for (int32_t i = 0; i < (*it).count; i++) {
+        Main_Pos* _b0 = _f0 + i;
+        Main_Velocity* _b1 = _f1 + i;
+        ...
+        *_b0 = result;
+    }
+}
+```
+
+A singleton has one value, not an array: its pointer is taken before the loop and is the same for every entity.
+
+## 5. Output to the console [proposed]
+
+`print` functions take `*Console` and hand it back, so they never run in parallel and keep their order. `Console` is a `@Permanent` singleton (section 3): it orders the effects, and the text goes to the buffer of `stdout`. The generated `main` makes that buffer large (`setvbuf`) and flushes it once at the end of each frame, so a frame waits for the terminal at most once. A thread of the host that writes the buffer out would remove that wait too, without a change in Xast.
+
+The first function is `printInt (*Console, Int) -> *Console`; `print` with a `String` needs string literals.
+
+## 6. Spawning entities [proposed]
+
+`spawn (*Commands, a) -> *Commands` creates an entity with the component `a`, or with each component of a tuple `(a, b, c)`. It is an intrinsic over `ecs_new` and `ecs_set`, so no type of a set of components is needed.
+
+## 7. Removing a resource [proposed]
+
+A system removes a resource through its result slot, so no type is passed as an argument. The slot of a `*R` may be `Option R`: `Some r` hands the resource back, and `None` removes it.
+
+```
+system Cleanup | *Gravity -> Option Gravity;
+system Cleanup gravity = if gravity.g == 0 then None else Some gravity;
+```
+
+- The type is already written in the signature (`| *Gravity`), so there is no `removeSingleton` and no syntax for a type argument.
+- A read resource (`| Gravity`) has no slot, so a system that only reads it cannot remove it.
+- The removal takes effect after the system, as every change of the world inside a Flecs system does.
+- A system whose resource does not exist does not run: Flecs matches no singleton for its term.
+
+A `@Permanent` resource (section 3) is never removed: an `Option` slot for it is an error.
+
+## 8. The first standalone program [proposed]
+
+Without the scheduler of the host, the generated `main` runs the systems in the order of `[app]`, all of them sequentially. It is linked with `flecs.c`, whose object file is kept in `build/` because it takes long to compile. A test builds an example with `frames = N`, runs it and compares its output.

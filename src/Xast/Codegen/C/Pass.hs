@@ -229,34 +229,66 @@ codegenSystem system = do
    let ty = CVoid
    let KirName name = system.name
    let args = [CFuncArg
-         { ty = CPointer (CStruct "ecs_iter")
+         { ty = CPointer (CStruct "ecs_iter_t")
          , name = "it"
          }]
 
-   let bindingDecls = concat (zipWith declareBinding [0..] system.bindings)
-   blockStmts <- codegenBlock system.body
-   let body = bindingDecls ++ blockStmts
+   let indexedBindings = zip [0 ..] system.bindings
+   let fieldDecls = L.forFlat indexedBindings (uncurry declareField)
+   let entityDecls = L.forFlat indexedBindings (uncurry declareEntityBinding)
+   bodyStmts <- codegenInstructs (systemInstructions system.body)
+
+   -- Flecs calls a system once per table, with every entity of the table in it
+   let entityLoop = CFor
+         { counter  = entityIndex
+         , count    = CMember (CUnary Deref (CVar "it")) "count"
+         , loopBody = entityDecls ++ bodyStmts
+         }
+   let body = fieldDecls ++ [entityLoop]
 
    return CFunction {..}
 
--- | Declares the pointer to a binding's component data. A tag component has
---   no data (`ecs_field` would return NULL), so it declares nothing; the
---   index is the binding's own, so the other bindings keep theirs.
-declareBinding :: Int -> KirBinding -> [CStmt]
-declareBinding index binding
+-- | A system writes its results to its bindings and returns nothing.
+systemInstructions :: KirBlock -> [KirInstruct]
+systemInstructions block = case block.term of
+   KirReturn Nothing -> block.instructs
+   KirReturn (Just _) -> unreachableWith "a system returns a value"
+
+-- | The counter of the loop over the entities of a table.
+entityIndex :: Text
+entityIndex = "i"
+
+-- | Declares the pointer to a binding's data in the table: an array with one
+--   element per entity, or the one value of a singleton. A tag has no data
+--   (`ecs_field` would return NULL), so it declares nothing; the index is the
+--   binding's own, so the other bindings keep theirs.
+declareField :: Int -> KirBinding -> [CStmt]
+declareField index binding
    | isUnitType binding.bindType = []
    | otherwise =
       let bindingType = typeToCType binding.bindType
-      in [CDeclStmt 
-         (CPointer bindingType) 
-         (bindingName (KirBindingId index)) 
-         (Just $
-            CInvoke (CVar "ecs_field")
-               [ CExprArg (CVar "it")
-               , CTypeArg bindingType
-               , CExprArg (CIntLit (toInteger index))
-               ]
-         )]
+          name = case binding.bindSrc of
+            SrcEntity    -> fieldArrayName index
+            SrcSingleton -> bindingName (KirBindingId index)
+          access = CInvoke (CVar "ecs_field")
+            [ CExprArg (CVar "it")
+            , CTypeArg bindingType
+            , CExprArg (CIntLit (toInteger index))
+            ]
+      in [CDeclStmt (CPointer bindingType) name (Just access)]
+
+-- | Inside the loop: the pointer to the data of the current entity, e.g. @_b0 = _f0 + i@.
+declareEntityBinding :: Int -> KirBinding -> [CStmt]
+declareEntityBinding index binding = case binding.bindSrc of
+   SrcEntity | not (isUnitType binding.bindType) ->
+      let bindingType = typeToCType binding.bindType
+          current = CBinary Add (CVar (fieldArrayName index)) (CVar entityIndex)
+      in [CDeclStmt (CPointer bindingType) (bindingName (KirBindingId index)) (Just current)]
+   _ -> []
+
+-- | The array of a binding's data in the table, e.g. @_f0@.
+fieldArrayName :: Int -> Text
+fieldArrayName index = "_f" <> T.pack (show index)
 
 -- | The type of something erased: it has no C representation to declare or assign.
 isUnitType :: Type -> Bool

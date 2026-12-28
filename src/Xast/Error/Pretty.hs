@@ -103,6 +103,7 @@ instance ToDiagnostic SemError where
    toDiagnostic (SEDefinitionError details) = toDiagnostic details
    toDiagnostic (SETypeCheckError details) = toDiagnostic details
    toDiagnostic (SEOwnershipError details) = toDiagnostic details
+   toDiagnostic (SESystemError details) = toDiagnostic details
    toDiagnostic (SENotImplemented loc feature) =
       modifierReport loc
          ("Not implemented yet: " <> feature)
@@ -284,6 +285,16 @@ instance ToDiagnostic ModifierError where
 
       in diagnosticOf report
 
+   toDiagnostic (SETagSingletonConflict loc typeName) =
+      let Location pos _ len = loc
+          filename = sourceName pos
+          report = errReport
+            ("Type " <> show (blue (show typeName)) <> " cannot be both @Tag and @Singleton")
+            [ (toPosition pos len filename, This "Type must be either @Tag or @Singleton") ]
+            [ Hint ("If you meant a zero-sized singleton, just use `@Singleton type " <> show typeName <> " = " <> show typeName <> ";`") ]
+
+      in diagnosticOf report
+
    toDiagnostic (SEPodWithDrop loc typeName) =
       modifierReport loc
          ("Type " <> show (blue (show typeName)) <> " cannot be both @Pod and @Drop")
@@ -458,6 +469,47 @@ instance ToDiagnostic OwnershipError where
             ]
 
       in diagnosticOf report
+
+instance ToDiagnostic SystemError where
+   toDiagnostic :: SystemError -> Diagnostic Message
+   toDiagnostic (SEResourceNotSingleton loc resourceType) =
+      modifierReport loc
+         ("Resource `" <> typename resourceType <> "` is not a @Singleton")
+         "A resource of a system must be a @Singleton"
+         (Just ("Mark `" <> typename resourceType <> "` @Singleton, or query it as a component in `#(…)`"))
+
+   toDiagnostic (SESingletonInQuery loc componentType) =
+      modifierReport loc
+         ("Singleton `" <> typename componentType <> "` cannot be a component of an entity")
+         "A singleton is the one resource of a world"
+         (Just ("Take it as a resource after `|`: `| " <> typename componentType <> "` to read it, `| *" <> typename componentType <> "` to write it"))
+
+   toDiagnostic (SEUnmarkedZeroSized loc componentType) =
+      modifierReport loc
+         ("Type `" <> typename componentType <> "` has no data")
+         "A type without data needs a modifier to be queried"
+         (Just "Add @Tag for a marker of entities, or @Singleton for a resource")
+
+   toDiagnostic (SEResultSlotCount loc name expected actual) =
+      modifierReport loc
+         ("System " <> show (blue (show name)) <> " returns " <> show actual <> " slot(s), but its signature needs " <> show expected)
+         "One slot per query group, then one per `*` resource"
+         (Just "Write `()` for a group that writes nothing")
+
+   toDiagnostic (SEInvalidGroupSlot loc name group problem) =
+      let slotName = "The slot of query group " <> show group <> " of system " <> show (blue (show name))
+          (message, marker) = case problem of
+            NotInGroup ty    -> (slotName <> " writes `" <> typename ty <> "`, which the group does not query", "A group writes only its own components")
+            WrittenTwice ty  -> (slotName <> " writes `" <> typename ty <> "` twice", "Each component is written once")
+            WrittenMarker ty -> (slotName <> " writes `" <> typename ty <> "`, which has no data", "A tag is only queried, never written")
+      in modifierReport loc message marker
+            (Just "A slot is `()`, one component of the group, or a tuple of its components")
+
+   toDiagnostic (SEInvalidResourceSlot loc name resourceType slotType) =
+      modifierReport loc
+         ("The slot of `*" <> typename resourceType <> "` in system " <> show (blue (show name)) <> " is `" <> typename slotType <> "`")
+         "The slot of a `*` resource hands it back"
+         (Just ("Write `" <> typename resourceType <> "` for this slot"))
 
 instance ToDiagnostic DefinitionError where
    toDiagnostic :: DefinitionError -> Diagnostic Message

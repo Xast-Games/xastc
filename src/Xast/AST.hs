@@ -598,21 +598,16 @@ data System a = SysDef SystemDef | SysImpl (SystemImpl a)
    deriving (Eq, Show, Functor, Foldable, Traversable)
 
 data SystemDef = SystemDef
-   { location  :: Location
-   , modifiers :: [Modifier]
-   , name      :: SystemName
-   , entities  :: [QueriedEntity]
-   , retType   :: Located Type
-   , with      :: Maybe [WithType]
+   { location   :: Location
+   , modifiers  :: [Modifier]
+   , name       :: SystemName
+   , entities   :: [QueriedEntity]
+   , retType    :: Located Type
+   , singletons :: [Located MarkedType]
    }
    deriving (Eq, Show)
 
 newtype QueriedEntity = QueriedEntity { types :: [Located Type] }
-   deriving (Eq, Show)
-
-data WithType
-   = WithEvent (Located Type)
-   | WithRes (Located Type)
    deriving (Eq, Show)
 
 data SystemImpl a = SystemImpl

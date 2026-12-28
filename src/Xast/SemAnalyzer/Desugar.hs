@@ -72,9 +72,9 @@ desugarFn group = do
    isExhaustive <- checkClausesExhaustive fstImpl.location argTypes (map functionRow group)
 
    -- Tuple patterns and bodies
-   let tupleAnn = DesugaredInfo {res = Nothing, ty = TyTuple argTypes}
+   let tupleAnn clauseLocation = DesugaredInfo {location = clauseLocation, res = Nothing, ty = TyTuple argTypes}
    let patBodies = L.forEach group $ \impl ->
-         ( PatTuple tupleAnn $ map (fmap desugaredInfo) impl.args
+         ( PatTuple (tupleAnn impl.location) $ map (fmap desugaredInfo) impl.args
          , fmap desugaredInfo impl.body
          )
 
@@ -85,8 +85,8 @@ desugarFn group = do
    let typedArgs = zip3 ids names argTypes
 
    -- Base expression
-   let baseExpr = ExpTuple tupleAnn $ L.forEach typedArgs $ \(localId, name, ty) ->
-         ExpVar DesugaredInfo {res = Just (ResLocal localId), ty = ty} Nothing name
+   let baseExpr = ExpTuple (tupleAnn fstImpl.location) $ L.forEach typedArgs $ \(localId, name, ty) ->
+         ExpVar DesugaredInfo {location = fstImpl.location, res = Just (ResLocal localId), ty = ty} Nothing name
 
    -- Generate match
    let matchExpr = Match baseExpr (map (uncurry MatchWing) patBodies) isExhaustive
@@ -97,7 +97,7 @@ desugarFn group = do
       fstImpl.location
       fstImpl.name
       (map fst patBodies)
-      (ExpMatch DesugaredInfo {res = Nothing, ty = retType} matchExpr)
+      (ExpMatch DesugaredInfo {location = fstImpl.location, res = Nothing, ty = retType} matchExpr)
 
 desugarSys :: [SystemImpl Typed] -> SemAnalyzer (SystemImpl Desugared)
 desugarSys group = do
@@ -111,9 +111,9 @@ desugarSys group = do
    isExhaustive <- checkClausesExhaustive fstImpl.location argTypes (map systemRow group)
 
    -- Tuple patterns and bodies
-   let tupleAnn = DesugaredInfo {res = Nothing, ty = TyTuple argTypes}
+   let tupleAnn clauseLocation = DesugaredInfo {location = clauseLocation, res = Nothing, ty = TyTuple argTypes}
    let patBodies = L.forEach group $ \impl ->
-         ( PatTuple tupleAnn $ map (fmap desugaredInfo) (flattenClause impl)
+         ( PatTuple (tupleAnn impl.location) $ map (fmap desugaredInfo) (flattenClause impl)
          , fmap desugaredInfo impl.body
          )
 
@@ -122,8 +122,8 @@ desugarSys group = do
    let typedArgs = zipWith (\(localId, name) ty -> (localId, name, ty)) args argTypes
 
    -- Base expression
-   let baseExpr = ExpTuple tupleAnn $ L.forEach typedArgs $ \(localId, name, ty) ->
-         ExpVar DesugaredInfo {res = Just (ResLocal localId), ty = ty} Nothing name
+   let baseExpr = ExpTuple (tupleAnn fstImpl.location) $ L.forEach typedArgs $ \(localId, name, ty) ->
+         ExpVar DesugaredInfo {location = fstImpl.location, res = Just (ResLocal localId), ty = ty} Nothing name
 
    -- Generate match
    let matchExpr = Match baseExpr (map (uncurry MatchWing) patBodies) isExhaustive
@@ -133,7 +133,7 @@ desugarSys group = do
    -- component's pattern with its freshly named param.
    let (entityArgs, withArgs) = splitAt (length entityTypes) typedArgs
 
-   let mkVar (localId, name, ty) = PatVar (DesugaredInfo {res = Just (ResLocal localId), ty = ty}) name
+   let mkVar (localId, name, ty) = PatVar (DesugaredInfo {location = fstImpl.location, res = Just (ResLocal localId), ty = ty}) name
 
    let rebuildEntities _ [] = []
        rebuildEntities available (EntityPattern bindings : rest) =
@@ -152,7 +152,7 @@ desugarSys group = do
       fstImpl.name
       newEntities
       newWith
-      (ExpMatch DesugaredInfo {res = Nothing, ty = retType} matchExpr)
+      (ExpMatch DesugaredInfo {location = fstImpl.location, res = Nothing, ty = retType} matchExpr)
 
 freshParam :: SemAnalyzer (LocalId, Ident)
 freshParam = do

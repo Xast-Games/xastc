@@ -156,6 +156,12 @@ data CStmt
       { condition :: CExpr
       , body      :: CStmt
       }
+   -- | @for (int32_t counter = 0; counter < count; counter++) { ... }@
+   | CFor
+      { counter  :: Text
+      , count    :: CExpr
+      , loopBody :: [CStmt]
+      }
    | CExprStmt CExpr
    | CDeclStmt
       { ty          :: CType

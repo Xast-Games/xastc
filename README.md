@@ -105,7 +105,9 @@ xastc dump STAGE [DIR]       print one stage: parsed, desugared, kira or c  (-m 
     - [ ] `Char`, `String`, list and tuple literals
     - [ ] `error`: print the message and the location, then abort (`docs/semantics.md`)
     - [ ] Integer overflow: abort in debug, wrap in release; `wrapping*`, `saturating*`, `checked*` in `Std.Num`; division by zero always aborts (`docs/semantics.md`, 3)
+    - [x] A system loops over every entity of a table (`docs/app.md`, 4)
     - [ ] Registering Flecs systems and running a world
+    - [ ] `@Tag` and `@Singleton` as Flecs tags and singletons, with their errors (`docs/app.md`, 3)
     - [ ] Flecs terms for `?T`, `!T` and `$T`
     - [ ] Boxing of recursive types
     - [ ] Clones, drops and loops
@@ -133,6 +135,7 @@ xastc dump STAGE [DIR]       print one stage: parsed, desugared, kira or c  (-m 
   - [ ] Dependency versions, a lock file and remote dependencies
   - [ ] Linking the C output of dependencies
   - [ ] `[native]` table: headers, include directories, libraries and `pkg-config` packages, passed to the C compiler by `build`
+  - [ ] `[app]` table: pipelines, the stop and the resources, and the generated `main` (`docs/app.md`, 2)
 
 - [ ] Standard library
   - [x] `Prelude`, `Bool`, `Char`, `Num`, `Ops`, `Option`, `Result`, `String`, `Error`, `Function`, `Trace`

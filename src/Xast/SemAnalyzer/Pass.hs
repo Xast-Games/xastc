@@ -19,6 +19,7 @@ import Xast.SemAnalyzer.Monad
 import Xast.SemAnalyzer.Ownership (checkOwnership)
 import Xast.SemAnalyzer.OwnershipErrors (reportRejectedUses)
 import Xast.SemAnalyzer.ResolveNames (resolveNames)
+import Xast.SemAnalyzer.Systems (checkedSystems)
 import Xast.SemAnalyzer.TypeCheck (typeCheck)
 import Xast.SemAnalyzer.TypeUsages (resolveTypeUsages)
 import Xast.SemAnalyzer.Types
@@ -45,7 +46,7 @@ fullAnalysis reportWarnings saveFile programs packageOfModule target = do
    (_, symTable2, warnings2) <- ExceptT $ pure $ runPhase env symTable1 (importAnalysis programs)
    lift $ reportWarnings warnings2
 
-   (programsQualified, symTable3, warnings3) <- ExceptT $ pure $ runPhase env symTable2 (forM programs resolveTypeUsages >>= checkedOwnership)
+   (programsQualified, symTable3, warnings3) <- ExceptT $ pure $ runPhase env symTable2 (forM programs resolveTypeUsages >>= checkedOwnership >>= checkedSystems)
    lift $ reportWarnings warnings3
 
    (programsResolved, symTable4, warnings4) <- ExceptT $ pure $ runPhase env symTable3 (forM programsQualified resolveNames)

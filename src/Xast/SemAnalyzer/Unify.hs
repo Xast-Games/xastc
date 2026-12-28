@@ -18,10 +18,6 @@ import Xast.SemAnalyzer.Monad
 import Xast.SemAnalyzer.Types
 import Xast.Utils.Generic ((|>))
 
-withType :: WithType -> Type
-withType (WithEvent lt) = lt.node
-withType (WithRes lt)   = lt.node
-
 freshTyVar :: SemAnalyzer Type
 freshTyVar = TyVar <$> freshTyVarId
 

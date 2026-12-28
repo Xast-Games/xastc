@@ -448,7 +448,7 @@ recordFieldsOf location recordType = case typeHead recordType of
       case declared >>= asConstructor of
          Just symbol@(SymbolCtor _ _ (CtorSig _ _ (Just fieldNames) _)) -> do
             case declared >>= asType of
-               Just (SymbolType _ (TypeSig ctors _ _ _)) | S.size ctors > 1 -> do
+               Just (SymbolType _ (TypeSig ctors _ _ _ _)) | S.size ctors > 1 -> do
                   errSem (SEAmbiguousFieldAccess RecordField location ctorName (S.toList (S.delete ctorName ctors)))
                   return Nothing
                   
@@ -481,7 +481,7 @@ positionalFieldsOf location tupleType = case typeHead tupleType of
       case declared >>= asConstructor of
          Just symbol@(SymbolCtor _ _ (CtorSig _ _ Nothing _)) -> do
             case declared >>= asType of
-               Just (SymbolType _ (TypeSig ctors _ _ _)) | S.size ctors > 1 -> do
+               Just (SymbolType _ (TypeSig ctors _ _ _ _)) | S.size ctors > 1 -> do
                   errSem (SEAmbiguousFieldAccess TupleField location ctorName (S.toList (S.delete ctorName ctors)))
                   return Nothing
 

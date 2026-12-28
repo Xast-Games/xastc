@@ -29,6 +29,7 @@ data SemError
    | SEDefinitionError DefinitionError
    | SETypeCheckError TypeCheckError
    | SEOwnershipError OwnershipError
+   | SESystemError SystemError
    | SENotImplemented
       { location :: Location  -- ^ the construct that the compiler cannot handle yet
       , feature  :: String
@@ -135,6 +136,10 @@ instance ToSemError RedeclarationError where
 -- | A modifier used where it does not fit.
 data ModifierError
    = SEInvalidTagType
+      { location :: Location
+      , typeName :: TypeName
+      }
+   | SETagSingletonConflict
       { location :: Location
       , typeName :: TypeName
       }
@@ -271,6 +276,51 @@ data HandBackProblem
 instance ToSemError OwnershipError where
    toSemError :: OwnershipError -> SemError
    toSemError = SEOwnershipError
+
+-- | A system signature that does not fit the ECS.
+data SystemError
+   = SEResourceNotSingleton
+      { location     :: Location  -- ^ the resource after @|@
+      , resourceType :: Type
+      }
+   | SESingletonInQuery
+      { location      :: Location  -- ^ the component in @#(…)@
+      , componentType :: Type
+      }
+   | SEUnmarkedZeroSized
+      { location      :: Location  -- ^ the component in @#(…)@
+      , componentType :: Type
+      }
+   | SEResultSlotCount
+      { location      :: Location  -- ^ the result type
+      , name          :: SystemName
+      , expectedSlots :: Int       -- ^ one per query group, then one per @*@ resource
+      , actualSlots   :: Int
+      }
+   | SEInvalidGroupSlot
+      { location :: Location  -- ^ the result type
+      , name     :: SystemName
+      , group    :: Int       -- ^ the query group, counted from 1
+      , problem  :: GroupSlotProblem
+      }
+   | SEInvalidResourceSlot
+      { location     :: Location  -- ^ the result type
+      , name         :: SystemName
+      , resourceType :: Type      -- ^ the @*@ resource of the slot
+      , slotType     :: Type
+      }
+   deriving Show
+
+-- | Why the slot of a query group is not the components the group writes.
+data GroupSlotProblem
+   = NotInGroup Type     -- ^ the group does not query it
+   | WrittenTwice Type
+   | WrittenMarker Type  -- ^ a tag or another type without data
+   deriving (Eq, Show)
+
+instance ToSemError SystemError where
+   toSemError :: SystemError -> SemError
+   toSemError = SESystemError
 
 -- | A declaration and its implementations that do not pair up.
 data DefinitionError

@@ -161,6 +161,16 @@ prettyStmt = \case
          ]
    CWhile _ _ -> undefined
 
+   CFor counter count loopBody ->
+      let loopHeader = prettyType CInt <+> pretty counter <+> "= 0;"
+            <+> pretty counter <+> "<" <+> prettyExpr count <> ";"
+            <+> pretty counter <> "++"
+      in "for" <+> enclose "(" ")" loopHeader <+> vsep
+         [ "{"
+         , indent 4 (vsep (map prettyStmt loopBody))
+         , "}"
+         ]
+
    CSwitch scrut cases defaultBranch ->
       "switch" <+> enclose "(" ")" (prettyExpr scrut) <+> vsep
          [ "{"

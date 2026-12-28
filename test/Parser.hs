@@ -1384,7 +1384,7 @@ systemTests = TestLabel "Systems" $ TestList
                   (Ident "Move")
                   []
                   (loc $ TyTuple [])
-                  Nothing)
+                  [])
 
    , TestCase $
       assertParsesIgnoringLocations withTestLocationSystem system
@@ -1397,7 +1397,7 @@ systemTests = TestLabel "Systems" $ TestList
                   [QueriedEntity
                      [(loc $ unresolvedType $ Ident "Position")]]
                   (loc $ TyTuple [])
-                  Nothing)
+                  [])
 
    , TestCase $
       assertParsesIgnoringLocations withTestLocationSystem system
@@ -1412,11 +1412,11 @@ systemTests = TestLabel "Systems" $ TestList
                      , (loc $ unresolvedType $ Ident "Velocity")
                      ]]
                   (loc $ TyTuple [])
-                  Nothing)
+                  [])
 
    , TestCase $
       assertParsesIgnoringLocations withTestLocationSystem system
-         "system Move -> () with event: Damage;"
+         "system Move | Time -> ();"
          (SysDef $
             SystemDef
                   testLocation
@@ -1424,21 +1424,22 @@ systemTests = TestLabel "Systems" $ TestList
                   (Ident "Move")
                   []
                   (loc $ TyTuple [])
-                  (Just
-                     [WithEvent $ (loc $ unresolvedType $ Ident "Damage")]))
+                  [loc (readOnly (unresolvedType (Ident "Time")))])
 
    , TestCase $
       assertParsesIgnoringLocations withTestLocationSystem system
-         "system Move -> () with res: Time;"
+         "system Move #(Position) | *Console, Gravity -> ();"
          (SysDef $
             SystemDef
                   testLocation
                   []
                   (Ident "Move")
-                  []
+                  [QueriedEntity
+                     [(loc $ unresolvedType $ Ident "Position")]]
                   (loc $ TyTuple [])
-                  (Just
-                     [WithRes $ (loc $ unresolvedType $ Ident "Time")]))
+                  [ loc (MarkedType Take (unresolvedType (Ident "Console")))
+                  , loc (readOnly (unresolvedType (Ident "Gravity")))
+                  ])
 
    , TestCase $
       assertParsesIgnoringLocations withTestLocationSystem system
@@ -1450,7 +1451,7 @@ systemTests = TestLabel "Systems" $ TestList
                   (Ident "Move")
                   []
                   (loc $ TyTuple [])
-                  Nothing)
+                  [])
 
    -- Implementations
    , TestCase $
@@ -1480,7 +1481,7 @@ systemTests = TestLabel "Systems" $ TestList
 
    , TestCase $
       assertParsesIgnoringLocations withTestLocationSystem system
-         "system Move with dt = dt;"
+         "system Move | dt = dt;"
          (SysImpl $
             SystemImpl
                   testLocation
@@ -1995,8 +1996,8 @@ withTestLocationModuleDef (ModuleDef _ name export) = ModuleDef testLocation nam
 
 withTestLocationSystem :: System Parsed -> System Parsed
 withTestLocationSystem = \case
-   SysDef (SystemDef _ modifiers name entities retType with) ->
-      SysDef (SystemDef testLocation modifiers name entities retType with)
+   SysDef (SystemDef _ modifiers name entities retType singletons) ->
+      SysDef (SystemDef testLocation modifiers name entities retType singletons)
    SysImpl (SystemImpl _ name entities with body) ->
       SysImpl (SystemImpl testLocation name entities with body)
 

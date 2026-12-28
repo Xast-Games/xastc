@@ -101,11 +101,12 @@ declareFn ident funcDef@(FuncDef loc _ fnIdent fnArgs _) = do
 declareType :: Ident -> TypeDef -> SemAnalyzer ()
 declareType ident typeDef@(TypeDef loc modifiers _ generics ctors) = do
    checkTagType typeDef
+   checkTagSingleton typeDef
 
    QualifiedName currentModule _ <- qualify ident
    let owner = QualifiedIdent { moduleName = Just currentModule, name = ident }
        ctorNames = S.fromList [ctor.name | ctor <- ctors]
-       typeSig = TypeSig ctorNames generics (ModNonExhaustive `elem` modifiers) (ownershipOf modifiers)
+       typeSig = TypeSig ctorNames generics (ModNonExhaustive `elem` modifiers) (ownershipOf modifiers) (ecsRoleOf modifiers)
 
    case [ctor | ctor <- ctors, ctor.name == ident] of
       [selfCtor] -> do
@@ -137,6 +138,11 @@ checkTagType typeDef =
        invalidTag = SEInvalidTagType typeDef.location typeDef.name
    in when (isTag && not (isPlainMarker typeDef)) $
          errSem invalidTag
+
+checkTagSingleton :: TypeDef -> SemAnalyzer ()
+checkTagSingleton typeDef =
+   when (ModTag `elem` typeDef.modifiers && ModSingleton `elem` typeDef.modifiers) $
+      errSem (SETagSingletonConflict typeDef.location typeDef.name)
 
 -- | @'@ is only for the unique variant of a function, as its last character: @map'@.
 warnMisplacedPrime :: Location -> Ident -> SemAnalyzer ()

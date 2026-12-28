@@ -105,7 +105,7 @@ system MoveSystem #(Pos, Velocity,) -> Pos;
 system MoveSystem #(pos (Velocity vx vy)) =
     Pos { x = pos.x + vx, y = pos.y + vy };
 
-system RenderSystem #(Pos) -> Pos with res: Renderer;
+system RenderSystem #(Pos) | Renderer -> Pos;
 
 system RenderSystem #(pos) with renderer =
     pos;

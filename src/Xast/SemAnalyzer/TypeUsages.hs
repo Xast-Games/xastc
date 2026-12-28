@@ -43,12 +43,12 @@ qualifyStmt imports stmt =
          qualifiedResults <- forM results (qualifyMarked imports)
          return $ StmtExtern (ExtFunc (ExternFunc location modifiers name qualifiedArgs qualifiedResults))
 
-      StmtSystem (SysDef (SystemDef location modifiers name entities retType with)) -> do
+      StmtSystem (SysDef (SystemDef location modifiers name entities retType singletons)) -> do
          qualifiedEntities <- forM entities $ \(QueriedEntity entityTypes) ->
             QueriedEntity <$> forM entityTypes qualify
          qualifiedRetType <- qualify retType
-         qualifiedWith <- forM with (mapM (qualifyWithType imports))
-         return $ StmtSystem (SysDef (SystemDef location modifiers name qualifiedEntities qualifiedRetType qualifiedWith))
+         qualifiedSingletons <- forM singletons (qualifyMarked imports)
+         return $ StmtSystem (SysDef (SystemDef location modifiers name qualifiedEntities qualifiedRetType qualifiedSingletons))
 
       other -> pure other
 
@@ -69,11 +69,6 @@ qualifyCtor imports (Ctor location name payload) = do
 qualifyField :: [Located ImportDef] -> Field -> SemAnalyzer Field
 qualifyField imports (Field name fieldType) =
    Field name <$> qualifyLocated imports fieldType
-
-qualifyWithType :: [Located ImportDef] -> WithType -> SemAnalyzer WithType
-qualifyWithType imports = \case
-   WithEvent eventType  -> WithEvent <$> qualifyLocated imports eventType
-   WithRes resourceType -> WithRes <$> qualifyLocated imports resourceType
 
 -- | Qualifies a type written in the source, reporting the names that are not in scope.
 qualifyLocated :: [Located ImportDef] -> Located Type -> SemAnalyzer (Located Type)

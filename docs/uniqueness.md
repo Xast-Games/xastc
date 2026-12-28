@@ -89,7 +89,7 @@ A tuple in a result position is a list of results, not data.
 **Hand-back is identity [decided].** A `*T` result is not "a unique `T`": it is the same ownership chain as one of the `*T` parameters, with the same storage. That makes `*Console` one linear chain from the caller's `console` to the `console2` it gets back.
 
 - **Pairing.** The k-th `*T` result is the k-th `*T` parameter of type `T`, in order. `fn(*A, *A) -> (*A, *A)` hands back the first to the first and the second to the second. One parameter is never handed back twice, and a `*T` result with no unused `*T` parameter is the error above.
-- **Checking a body.** In a function, system or lambda, the result slot must be one of four forms, and the parameter must not be used afterwards (a move, never a clone):
+- **Checking a body.** In a function or lambda, the result slot must be one of four forms (a system writes its slots to the ECS instead, and other values are assigned: `uniqueness-ecs.md`, P16), and the parameter must not be used afterwards (a move, never a clone):
   1. the parameter itself: `fn id x = x`;
   2. a record update of it: `s { items = set x 0 s.items }` (2.2);
   3. a **refill**: a tuple or a single-constructor value built from the parts the parameter was destructured into, in the same branch: `fn bump (a, b) = (f a, g b)`, `fn step (State a b) = State (f a) b`. The backend overwrites the fields in the old storage.
