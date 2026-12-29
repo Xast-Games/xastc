@@ -144,10 +144,10 @@ isTag typeDef = typeDef.mods
       _      -> False
    )
 
-isSingleton :: KirTypeDef -> Bool
-isSingleton typeDef = ModSingleton `elem` typeDef.mods
+isResource :: KirTypeDef -> Bool
+isResource typeDef = ModResource `elem` typeDef.mods
 
--- | A @Permanent singleton exists only for the compiler: the ECS has nothing for it.
+-- | A @Permanent resource exists only for the compiler: the ECS has nothing for it.
 isPermanent :: KirTypeDef -> Bool
 isPermanent typeDef = ModPermanent `elem` typeDef.mods
 
@@ -239,11 +239,16 @@ data KirInstruct
       , dest  :: KirDest
       , value :: KirValue
       }
-   -- | Creates a singleton of the world, or replaces the one there is.
-   | KirSetSingleton
-      { ty        :: Type     -- ^ @()@ once erased, for a singleton without data
+   -- | Creates a resource of the world, or replaces the one there is.
+   | KirSetResource
+      { ty        :: Type     -- ^ @()@ once erased, for a resource without data
       , component :: KirName  -- ^ e.g. @Main_Counter@
       , value     :: KirValue
+      }
+   -- | Removes a resource from the world.
+   | KirRemoveResource
+      { ty        :: Type     -- ^ @()@ once erased, for a resource without data
+      , component :: KirName
       }
    | KirField 
       { ty     :: Type 
@@ -300,5 +305,5 @@ data KirBinding = KirBinding
 
 data KirBindingSrc
    = SrcEntity
-   | SrcSingleton
+   | SrcResource
    deriving Show

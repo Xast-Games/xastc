@@ -166,18 +166,18 @@ data TypeSig = TypeSig
    }
    deriving (Eq, Show)
 
--- | What a type is in the ECS, from @\@Tag@ and @\@Singleton@.
+-- | What a type is in the ECS, from @\@Tag@ and @\@Resource@.
 data EcsRole
    = EcsComponent  -- ^ no modifier: a component of entities
    | EcsTag        -- ^ @\@Tag@: a marker of entities
-   | EcsSingleton  -- ^ @\@Singleton@: the one resource of a world
+   | EcsResource  -- ^ @\@Resource@: the one resource of a world
    deriving (Eq, Show)
 
--- | Both @\@Tag@ and @\@Singleton@ are rejected in Declare, so either may win here.
+-- | Both @\@Tag@ and @\@Resource@ are rejected in Declare, so either may win here.
 ecsRoleOf :: [Modifier] -> EcsRole
 ecsRoleOf modifiers
    | ModTag `elem` modifiers       = EcsTag
-   | ModSingleton `elem` modifiers = EcsSingleton
+   | ModResource `elem` modifiers = EcsResource
    | otherwise                     = EcsComponent
 
 symbolLoc :: SymbolInfo -> Location
@@ -194,7 +194,7 @@ data SystemSig = SystemSig
    { name      :: SystemName
    , entities  :: [QueriedEntity]
    , retType   :: Type
-   , singletons :: [Located MarkedType]
+   , resources :: [Located MarkedType]
    }
    deriving (Eq, Show)
 
@@ -234,7 +234,7 @@ signatureType signature = functionType signature.params signature.results
 
 systemSig :: SystemDef -> SystemSig
 systemSig def =
-   SystemSig def.name def.entities def.retType.node def.singletons
+   SystemSig def.name def.entities def.retType.node def.resources
 
 data SuggestedImports = SuggestedImports
    { symbol     :: Ident

@@ -1,6 +1,7 @@
 {-# LANGUAGE RecordWildCards #-}
 {-# LANGUAGE LambdaCase #-}
 {-# LANGUAGE TupleSections #-}
+{-# LANGUAGE OverloadedStrings #-}
 module Xast.Lowerer.Definition where
 
 import qualified Data.Map as M
@@ -11,7 +12,7 @@ import Control.Monad (filterM, forM, when)
 import Control.Monad.State (gets)
 
 import Data.List (elemIndex, mapAccumL)
-import Data.Maybe (catMaybes, fromMaybe)
+import Data.Maybe (catMaybes, fromMaybe, isJust)
 
 import Xast.AST
 import Xast.Lowerer.InPlace (RecordLayout (..), writeInPlace)
@@ -19,7 +20,7 @@ import Xast.Lowerer.Match (lowerMatchTo)
 import Xast.Lowerer.Monad (Lowerer, freshKirLocalId, freshKirName)
 import Xast.Lowerer.Mono (instanceFields, mangleCtor, monoType, splitApp, tupleCtor)
 import Xast.Lowerer.Types
-import Xast.SemAnalyzer.Systems (ResultSlot (..), SplitResult (..), resultElements, slotComponents, splitSlots, systemSlots)
+import Xast.SemAnalyzer.Systems (ResultSlot (..), SplitResult (..), optionalResource, resultElements, slotComponents, slotResource, splitSlots, systemSlots)
 import Xast.Utils.Generic (todo__, todoAt__, unreachableWith)
 
 lowerSystem
@@ -34,8 +35,8 @@ lowerSystem module' systemDef impl = do
    -- a @Permanent resource has no term, so it gets no binding
    let terms = systemTerms systemDef
    permanentTerms <- forM terms (isPermanentType . snd)
-   singletons <- filterM isSingletonType (resultElements systemDef.retType.node)
-   let (termWrites, createdWrites) = systemWrites singletons systemDef
+   resources <- filterM (isResourceType . slotResource) (resultElements systemDef.retType.node)
+   let (termWrites, createdWrites) = systemWrites resources systemDef
    -- a @Permanent resource always exists, so creating it does nothing
    created <- filterM (fmap not . isPermanentType . (.resource)) createdWrites
    let termBindings = numberBindings permanentTerms
@@ -67,22 +68,25 @@ lowerSystem module' systemDef impl = do
 
 -- | A term the result of a system writes, and where its value is in the result.
 data TermWrite = TermWrite
-   { term :: Int    -- ^ the position of the term in the query
-   , path :: [Int]  -- ^ tuple elements from the result to the value; empty for the whole result
+   { term     :: Int    -- ^ the position of the term in the query
+   , path     :: [Int]  -- ^ tuple elements from the result to the value; empty for the whole result
+   , optional :: Bool   -- ^ the value is an @Option@: @None@ removes the resource
    }
    deriving Show
 
 -- | A binding the result of a system writes, and where its value is in the result.
 data SystemWrite = SystemWrite
-   { binding :: KirBindingId
-   , path    :: [Int]
+   { binding  :: KirBindingId
+   , path     :: [Int]
+   , optional :: Bool
    }
    deriving Show
 
--- | A singleton the result of a system creates, or replaces, and where its value is in the result.
+-- | A resource the result of a system creates, or replaces, and where its value is in the result.
 data CreatedWrite = CreatedWrite
-   { resource :: Type
+   { resource :: Type   -- ^ the resource
    , path     :: [Int]
+   , optional :: Bool   -- ^ the value is an @Option@: @None@ creates nothing
    }
    deriving Show
 
@@ -100,7 +104,7 @@ numberBindings unbound =
 bindingWrite :: [Maybe KirBindingId] -> TermWrite -> Maybe SystemWrite
 bindingWrite termBindings write = do
    bindingId <- termBindings !! write.term
-   Just SystemWrite { binding = bindingId, path = write.path }
+   Just SystemWrite { binding = bindingId, path = write.path, optional = write.optional }
 
 -- | The record of each written binding whose type has one constructor.
 writtenLayouts
@@ -130,9 +134,9 @@ recordLayout termType = case splitApp termType of
 isPermanentType :: Type -> Lowerer Bool
 isPermanentType = hasTypeModifier ModPermanent
 
--- | A type declared @Singleton.
-isSingletonType :: Type -> Lowerer Bool
-isSingletonType = hasTypeModifier ModSingleton
+-- | A type declared @Resource.
+isResourceType :: Type -> Lowerer Bool
+isResourceType = hasTypeModifier ModResource
 
 hasTypeModifier :: Modifier -> Type -> Lowerer Bool
 hasTypeModifier modifier termType = case termType of
@@ -146,8 +150,8 @@ systemTerms :: SystemDef -> [(KirBindingSrc, Type)]
 systemTerms systemDef =
    let components = L.forFlat systemDef.entities $ \group ->
          map (\component -> (SrcEntity, component.node)) group.types
-       resources = L.forEach systemDef.singletons $ \resource ->
-         (SrcSingleton, resource.node.ty)
+       resources = L.forEach systemDef.resources $ \resource ->
+         (SrcResource, resource.node.ty)
    in components ++ resources
 
 lowerBinding :: S.Set KirBindingId -> (KirBindingId, (KirBindingSrc, Type)) -> Lowerer KirBinding
@@ -160,14 +164,14 @@ lowerBinding writtenIds (bindingId, (source, termType)) = do
    return KirBinding { bindType = bindingType, bindSrc = source, bindAccess = access, component = component }
 
 -- | Every write of a system: the components its group slots name and its @*@
---   resources, then the singletons it creates.
+--   resources, then the resources it creates.
 systemWrites
-   :: [Type]  -- ^ the singletons among the elements of the result
+   :: [Type]  -- ^ the resources among the elements of the result
    -> SystemDef
    -> ([TermWrite], [CreatedWrite])
-systemWrites singletons systemDef =
+systemWrites resources systemDef =
    let slots = systemSlots systemDef
-       split = splitSlots singletons systemDef
+       split = splitSlots resources systemDef
        elementCount = length (resultElements systemDef.retType.node)
        regularCount = elementCount - length split.created
        slotPath index = regularSlotPath (length slots) regularCount (null split.created) index
@@ -177,13 +181,17 @@ systemWrites singletons systemDef =
          GroupSlot number group ->
             groupWrites (slotPath index) (groupOffsets !! (number - 1)) group slotType
          ResourceSlot position _ ->
-            [TermWrite (componentCount + position) (slotPath index)]
-       createdWrites = L.forEach (zip [regularCount ..] split.created) $ \(index, resource) ->
-         CreatedWrite { resource = resource, path = if elementCount == 1 then [] else [index] }
+            [TermWrite (componentCount + position) (slotPath index) (isJust (optionalResource slotType))]
+       createdWrites = L.forEach (zip [regularCount ..] split.created) $ \(index, element) ->
+         CreatedWrite
+            { resource = slotResource element
+            , path     = if elementCount == 1 then [] else [index]
+            , optional = isJust (optionalResource element)
+            }
    in (termWrites, createdWrites)
 
 -- | Where a slot is in the result. A single slot is the whole result, or,
---   before created singletons, the elements before them.
+--   before created resources, the elements before them.
 regularSlotPath
    :: Int   -- ^ the number of slots
    -> Int   -- ^ the number of elements the slots take
@@ -209,7 +217,7 @@ groupWrites slotPath firstTerm group slotType =
        elementPath element = if length components == 1 then slotPath else slotPath ++ [element]
    in L.forMaybe (zip [0 ..] components) $ \(element, component) -> do
          position <- elemIndex component queried
-         Just (TermWrite (firstTerm + position) (elementPath element))
+         Just (TermWrite (firstTerm + position) (elementPath element) False)
 
 -- | A result that is one write goes straight to its binding; any other is
 --   computed first, then each written value is read out of it and stored.
@@ -221,7 +229,7 @@ lowerSystemBody
    -> Match LivenessAnalyzed
    -> Lowerer [KirInstruct]
 lowerSystemBody env resultType writes created match = case (writes, created) of
-   ([SystemWrite binding []], []) -> do
+   ([SystemWrite binding [] False], []) -> do
       targetType <- monoType resultType
       lowerMatchTo env targetType (DestBinding binding) match
    _ -> do
@@ -229,26 +237,75 @@ lowerSystemBody env resultType writes created match = case (writes, created) of
       resultId <- freshKirLocalId
       matchInstrs <- lowerMatchTo env monoResultType (DestLocal resultId) match
       storeInstrs <- forM writes (storeWrite resultType (KirLocalRef resultId))
-      createInstrs <- forM created (createSingleton resultType (KirLocalRef resultId))
+      createInstrs <- forM created (createResource resultType (KirLocalRef resultId))
       return (matchInstrs ++ concat storeInstrs ++ concat createInstrs)
 
--- | Sets the singleton to its value in the result.
-createSingleton :: Type -> KirValue -> CreatedWrite -> Lowerer [KirInstruct]
-createSingleton resultType result write = do
+-- | Sets the resource to its value in the result; an @Option@ sets it only for @Some@.
+createResource :: Type -> KirValue -> CreatedWrite -> Lowerer [KirInstruct]
+createResource resultType result write = do
    (readInstrs, value, valueType) <- readPath resultType result write.path
-   setType <- monoType valueType
-   component <- case setType of
-      TyCon qualified -> pure (KirName qualified.name.inner)
-      _               -> unreachableWith "a created singleton that is not a named type"
-   let set = KirSetSingleton { ty = setType, component = component, value = value }
-   return (readInstrs ++ [set])
+   setType <- monoType write.resource
+   component <- resourceComponent setType
+   let set resource = KirSetResource { ty = setType, component = component, value = resource }
+   setInstrs <- if write.optional
+      then matchOption valueType write.resource value (\resource -> [set resource]) []
+      else pure [set value]
+   return (readInstrs ++ setInstrs)
 
+-- | Stores the value into its binding; an @Option@ stores it for @Some@ and
+--   removes the resource for @None@.
 storeWrite :: Type -> KirValue -> SystemWrite -> Lowerer [KirInstruct]
 storeWrite resultType result write = do
    (readInstrs, value, valueType) <- readPath resultType result write.path
-   storedType <- monoType valueType
-   let store = KirStore { ty = storedType, dest = DestBinding write.binding, value = value }
-   return (readInstrs ++ [store])
+   let resource = if write.optional then slotResource valueType else valueType
+   storedType <- monoType resource
+   let store stored = KirStore { ty = storedType, dest = DestBinding write.binding, value = stored }
+   storeInstrs <- if write.optional
+      then do
+         component <- resourceComponent storedType
+         let removal = KirRemoveResource { ty = storedType, component = component }
+         matchOption valueType resource value (\stored -> [store stored]) [removal]
+      else pure [store value]
+   return (readInstrs ++ storeInstrs)
+
+-- | The name of a resource in the ECS, e.g. @Main_Counter@.
+resourceComponent :: Type -> Lowerer KirName
+resourceComponent = \case
+   TyCon qualified -> pure (KirName qualified.name.inner)
+   _               -> unreachableWith "a resource that is not a named type"
+
+-- | Does one thing with the value of @Some@ and another for @None@.
+matchOption
+   :: Type                           -- ^ the @Option@, as annotated
+   -> Type                           -- ^ what it holds
+   -> KirValue
+   -> (KirValue -> [KirInstruct])    -- ^ for @Some@, given its value
+   -> [KirInstruct]                  -- ^ for @None@
+   -> Lowerer [KirInstruct]
+matchOption optionType heldType option whenSome whenNone = do
+   monoHeld <- monoType heldType
+   _ <- monoType optionType
+   held <- freshKirName
+   resultId <- freshKirLocalId
+   let someCtor = mangleCtor optionType (Ident "Some")
+       noneCtor = mangleCtor optionType (Ident "None")
+       readHeld = KirField { ty = monoHeld, src = option, ctor = someCtor, fieldName = tupleFieldName 0, dst = held }
+       someBranch = KirBranch { instructs = readHeld : whenSome (KirVar held), value = KirUnit }
+       noneBranch = KirBranch { instructs = whenNone, value = KirUnit }
+       arms =
+         [ KirMatchArm { tag = TagCtor someCtor, branch = someBranch }
+         , KirMatchArm { tag = TagCtor noneCtor, branch = noneBranch }
+         ]
+   return
+      [ KirMatch
+         { ty         = TyTuple []
+         , scrutinee  = option
+         , arms       = arms
+         , fallback   = Nothing
+         , dest       = DestLocal resultId
+         , exhaustive = True
+         }
+      ]
 
 -- | Reads the element at a path of tuple elements, e.g. @[1, 0]@ for @(a, (b, c))@ gives @b@.
 readPath :: Type -> KirValue -> [Int] -> Lowerer ([KirInstruct], KirValue, Type)

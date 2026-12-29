@@ -3,7 +3,7 @@ module Std.Console exports { Console, printInt }
 use Std.Num { Int }
 
 --| The program's standard output. It has no constructor outside this module.
-@Singleton 
+@Resource 
 @Permanent
 type Console = Console;
 

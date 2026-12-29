@@ -1,4 +1,5 @@
 {-# LANGUAGE LambdaCase #-}
+{-# LANGUAGE OverloadedStrings #-}
 module Xast.SemAnalyzer.Systems where
 
 import qualified Data.Set as S
@@ -7,7 +8,7 @@ import Control.Monad (filterM, forM, forM_, when)
 import Control.Monad.State (modify)
 
 import Data.List (inits)
-import Data.Maybe (catMaybes)
+import Data.Maybe (catMaybes, fromMaybe)
 
 import Xast.AST
 import Xast.Error.Types
@@ -20,29 +21,40 @@ import Xast.SemAnalyzer.Types
 -- | Checks the queries, resources and result slots of every system once every type usage is qualified.
 checkedSystems :: [Program Parsed] -> SemAnalyzer [Program Parsed]
 checkedSystems programs = do
-   forM_ programs checkSystems
+   let permanents = permanentTypes programs
+   forM_ programs (checkSystems permanents)
    return programs
 
-checkSystems :: Program Parsed -> SemAnalyzer ()
-checkSystems program = do
+-- | Every type declared @Permanent.
+permanentTypes :: [Program Parsed] -> S.Set QualifiedIdent
+permanentTypes programs = S.fromList
+   [ QualifiedIdent { moduleName = Just program.moduleDef.name, name = typeDef.name }
+   | program <- programs
+   , StmtTypeDef typeDef <- program.stmts
+   , ModPermanent `elem` typeDef.modifiers
+   ]
+
+checkSystems :: S.Set QualifiedIdent -> Program Parsed -> SemAnalyzer ()
+checkSystems permanents program = do
    modify $ \symTable -> symTable { currentModule = program.moduleDef.name }
    forM_ program.stmts $ \case
-      StmtSystem (SysDef systemDef) -> checkSystemDef systemDef
+      StmtSystem (SysDef systemDef) -> checkSystemDef permanents systemDef
       _                             -> pure ()
 
-checkSystemDef :: SystemDef -> SemAnalyzer ()
-checkSystemDef systemDef = do
+checkSystemDef :: S.Set QualifiedIdent -> SystemDef -> SemAnalyzer ()
+checkSystemDef permanents systemDef = do
    forM_ systemDef.entities $ \group ->
       forM_ group.types checkComponent
-   forM_ systemDef.singletons checkResource
+   forM_ systemDef.resources checkResource
    checkResultSlots systemDef
+   checkPermanentOptions permanents systemDef
 
--- | A component is not a singleton, and a type without data is queried only as a tag.
+-- | A component is not a resource, and a type without data is queried only as a tag.
 checkComponent :: Located Type -> SemAnalyzer ()
 checkComponent component = do
    described <- describeType component.node
    case described of
-      Just (TypeDescription EcsSingleton _) -> errSem (SESingletonInQuery component.location component.node)
+      Just (TypeDescription EcsResource _) -> errSem (SEResourceInQuery component.location component.node)
       Just (TypeDescription EcsComponent False) -> errSem (SEUnmarkedZeroSized component.location component.node)
       _ -> pure ()
 
@@ -50,8 +62,8 @@ checkResource :: Located MarkedType -> SemAnalyzer ()
 checkResource resource = do
    described <- describeType resource.node.ty
    case described of
-      Just description | description.role /= EcsSingleton ->
-         errSem (SEResourceNotSingleton resource.location resource.node.ty)
+      Just description | description.role /= EcsResource ->
+         errSem (SEUnmarkedResource resource.location resource.node.ty)
       _ -> pure ()
 
 -- #### Result slots ####
@@ -74,7 +86,7 @@ systemSlots systemDef =
    let groupSlots = zipWith GroupSlot [1 ..] systemDef.entities
        resourceSlots =
          [ ResourceSlot position resource.node.ty
-         | (position, resource) <- zip [0 ..] systemDef.singletons
+         | (position, resource) <- zip [0 ..] systemDef.resources
          , resource.node.mark == Take
          ]
    in groupSlots ++ resourceSlots
@@ -89,6 +101,20 @@ splitResult slotCount written = case written of
    TyTuple elements   -> elements
    _                  -> [written]
 
+-- | @Std.Option.Option@.
+optionTypeName :: QualifiedIdent
+optionTypeName = QualifiedIdent { moduleName = Just (Module [Ident "Std", Ident "Option"]), name = Ident "Option" }
+
+-- | The resource of an optional slot, e.g. @Gravity@ of @Option Gravity@.
+optionalResource :: Type -> Maybe Type
+optionalResource = \case
+   TyApp (TyCon typeName) resource | typeName == optionTypeName -> Just resource
+   _                                                            -> Nothing
+
+-- | The resource a slot is about: the slot itself, or what its @Option@ holds.
+slotResource :: Type -> Type
+slotResource slotType = fromMaybe slotType (optionalResource slotType)
+
 -- | The elements of a result: a tuple's elements, none for @()@, or the result itself.
 resultElements :: Type -> [Type]
 resultElements = \case
@@ -98,23 +124,24 @@ resultElements = \case
 -- | A system's result split into its slots and the resources it creates.
 data SplitResult = SplitResult
    { slotTypes :: [Type]  -- ^ the written type of each slot of 'systemSlots', if there are as many
-   , created   :: [Type]  -- ^ the singletons it returns without taking them after @with@
+   , created   :: [Type]  -- ^ the resources it returns without taking them after @with@
    }
    deriving Show
 
--- | Splits a result. The resources a system creates come last: a singleton is
+-- | Splits a result. The resources a system creates come last: a resource is
 --   never a component of a group, and one taken after @with@ has its own slot,
---   so the trailing singletons that are not taken are the created ones.
+--   so the trailing resources that are not taken are the created ones.
+--   A created resource may be optional, @Option R@: @None@ creates nothing.
 splitSlots
-   :: [Type]  -- ^ the singletons among the elements of the result
+   :: [Type]  -- ^ the elements of the result that are resources, or an @Option@ of one
    -> SystemDef
    -> SplitResult
-splitSlots singletons systemDef =
+splitSlots resources systemDef =
    let slotCount = length (systemSlots systemDef)
-       taken = map (.node.ty) systemDef.singletons
+       taken = map (.node.ty) systemDef.resources
        written = systemDef.retType.node
        elements = resultElements written
-       isCreated element = element `elem` singletons && element `notElem` taken
+       isCreated element = element `elem` resources && slotResource element `notElem` taken
        trailing = length (takeWhile isCreated (reverse elements))
        createdCount = if slotCount == 0 then trailing else min trailing (length elements - 1)
        (regular, created) = splitAt (length elements - createdCount) elements
@@ -130,22 +157,22 @@ joinElements = \case
    [single] -> single
    elements -> TyTuple elements
 
--- | The singletons among the elements of a system's result.
-resultSingletons :: SystemDef -> SemAnalyzer [Type]
-resultSingletons systemDef =
-   filterM isSingletonType (resultElements systemDef.retType.node)
+-- | The elements of a system's result that are resources, or an @Option@ of one.
+resultResources :: SystemDef -> SemAnalyzer [Type]
+resultResources systemDef =
+   filterM (isResourceType . slotResource) (resultElements systemDef.retType.node)
 
-isSingletonType :: Type -> SemAnalyzer Bool
-isSingletonType type' = do
+isResourceType :: Type -> SemAnalyzer Bool
+isResourceType type' = do
    described <- describeType type'
-   return (maybe False (\description -> description.role == EcsSingleton) described)
+   return (maybe False (\description -> description.role == EcsResource) described)
 
 checkResultSlots :: SystemDef -> SemAnalyzer ()
 checkResultSlots systemDef = do
-   singletons <- resultSingletons systemDef
+   resources <- resultResources systemDef
    let slots = systemSlots systemDef
        location = systemDef.retType.location
-       writtenTypes = (splitSlots singletons systemDef).slotTypes
+       writtenTypes = (splitSlots resources systemDef).slotTypes
    if length writtenTypes /= length slots
       then errSem (SEResultSlotCount location systemDef.name (length slots) (length writtenTypes))
       else forM_ (zip slots writtenTypes) (checkSlot location systemDef.name)
@@ -156,9 +183,18 @@ checkSlot location name (slot, slotType) = case slot of
       problems <- groupSlotProblems group slotType
       forM_ problems $ \problem ->
          errSem (SEInvalidGroupSlot location name number problem)
+   -- @Option R@ hands the resource back with @Some@ and removes it with @None@
    ResourceSlot _ resource ->
-      when (slotType /= resource) $
+      when (slotType /= resource && optionalResource slotType /= Just resource) $
          errSem (SEInvalidResourceSlot location name resource slotType)
+
+-- | A @Permanent resource always exists, so no slot of it is optional.
+checkPermanentOptions :: S.Set QualifiedIdent -> SystemDef -> SemAnalyzer ()
+checkPermanentOptions permanents systemDef =
+   forM_ (resultElements systemDef.retType.node) $ \element -> case optionalResource element of
+      Just resource@(TyCon typeName) | typeName `S.member` permanents ->
+         errSem (SEOptionalPermanent systemDef.retType.location systemDef.name resource)
+      _ -> pure ()
 
 -- | The components a group slot writes: none for @()@, the elements of a tuple, or the slot itself.
 slotComponents :: Type -> [Type]

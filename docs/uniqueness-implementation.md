@@ -20,7 +20,7 @@ The result is a table keyed by the source position of each second name ("move", 
 6. **`--report-costs`**: the clones section (the allocations section is in `memory.md`).
 7. **Std**: `Vec` with `*` parameters, `withAt` and `modifyAt`.
 8. **The native mapping** in the backend (P7).
-9. **ECS resources and the system syntax** (P16): the result slots, the `@Singleton` check, the overlapping-groups error, the `@Parallel` check. Today `@Singleton` is parsed but unused, `SrcSingleton` is never produced, and the lowerer accepts only one written binding.
+9. **ECS resources and the system syntax** (P16): the result slots, the `@Resource` check, the overlapping-groups error, the `@Parallel` check. Today `@Resource` is parsed but unused, `SrcResource` is never produced, and the lowerer accepts only one written binding.
 10. **The modes** (2.6): the `[dataflow]` table in `xast.toml`, the keywords `copy` and `boxed`, and their errors and warnings.
 11. **Operators** (P18): `opConcat` with `*` operands; `concatenative` extended with the Std collections, through a Std-only marker instead of type names in the compiler.
 12. **Variants** (P19): the `@SharedVariant` signature check and its hint; partial application desugared into lambdas, and lambdas lowered as closures on the stack.

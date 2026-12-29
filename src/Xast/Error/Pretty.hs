@@ -100,19 +100,19 @@ instance ToDiagnostic XastError where
 instance ToDiagnostic AppError where
    toDiagnostic :: AppError -> Diagnostic Message
    toDiagnostic = \case
-      AppUnknownSystem system ->
-         appMessage ("No system " <> quoted system <> " in the modules of the project") []
+      AppUnknownPipeline system pipeline ->
+         appMessage ("System " <> quoted system <> " is in pipeline " <> quoted pipeline <> ", which [app] does not declare")
+            [ Hint ("Add a [[app.pipeline]] with name = \"" <> unpack pipeline <> "\", or fix the name in @Pipeline") ]
 
-      AppAmbiguousSystem system modules ->
-         appMessage ("System " <> quoted system <> " is declared in " <> moduleList modules)
-            (qualifiedHint system modules)
-
-      AppSystemNotScheduled system ->
+      AppNoPipeline system ->
          appMessage ("System " <> quoted system <> " is in no pipeline, so it never runs")
-            [ Hint "Add it to the systems of a [[app.pipeline]]" ]
+            [ Hint "Write @Pipeline(Name) on it, or set default-pipeline in [app]" ]
 
-      AppSystemScheduledTwice system ->
-         appMessage ("System " <> quoted system <> " is listed in [app] more than once") []
+      AppUnknownDefaultPipeline pipeline ->
+         appMessage ("default-pipeline " <> quoted pipeline <> " is not one of the [[app.pipeline]]") []
+
+      AppPipelineDeclaredTwice pipeline ->
+         appMessage ("Pipeline " <> quoted pipeline <> " is declared more than once") []
 
 -- | An error of the [app] table, which has no position in the source.
 appMessage :: String -> [Note Message] -> Diagnostic Message
@@ -330,27 +330,27 @@ instance ToDiagnostic ModifierError where
 
       in diagnosticOf report
 
-   toDiagnostic (SETagSingletonConflict loc typeName) =
+   toDiagnostic (SETagResourceConflict loc typeName) =
       let Location pos _ len = loc
           filename = sourceName pos
           report = errReport
-            ("Type " <> show (blue (show typeName)) <> " cannot be both @Tag and @Singleton")
-            [ (toPosition pos len filename, This "Type must be either @Tag or @Singleton") ]
-            [ Hint ("If you meant a zero-sized singleton, just use `@Singleton type " <> show typeName <> " = " <> show typeName <> ";`") ]
+            ("Type " <> show (blue (show typeName)) <> " cannot be both @Tag and @Resource")
+            [ (toPosition pos len filename, This "Type must be either @Tag or @Resource") ]
+            [ Hint ("If you meant a resource without data, just use `@Resource type " <> show typeName <> " = " <> show typeName <> ";`") ]
 
       in diagnosticOf report
 
-   toDiagnostic (SEPermanentNotSingleton loc typeName) =
+   toDiagnostic (SEPermanentNotResource loc typeName) =
       modifierReport loc
-         ("Type " <> show (blue (show typeName)) <> " is @Permanent but not a @Singleton")
+         ("Type " <> show (blue (show typeName)) <> " is @Permanent but not a @Resource")
          "Only a resource of the world can be permanent"
-         (Just ("Write `@Singleton @Permanent type " <> show typeName <> " = " <> show typeName <> ";`"))
+         (Just ("Write `@Resource @Permanent type " <> show typeName <> " = " <> show typeName <> ";`"))
 
    toDiagnostic (SEPermanentWithData loc typeName) =
       modifierReport loc
          ("Type " <> show (blue (show typeName)) <> " cannot be @Permanent, because it has data")
          "A permanent resource has no data, so nothing has to create it"
-         (Just ("A permanent resource has no type parameters and a single constructor without fields, e.g. `@Singleton @Permanent type " <> show typeName <> " = " <> show typeName <> ";`"))
+         (Just ("A permanent resource has no type parameters and a single constructor without fields, e.g. `@Resource @Permanent type " <> show typeName <> " = " <> show typeName <> ";`"))
 
    toDiagnostic (SEPodWithDrop loc typeName) =
       modifierReport loc
@@ -529,23 +529,23 @@ instance ToDiagnostic OwnershipError where
 
 instance ToDiagnostic SystemError where
    toDiagnostic :: SystemError -> Diagnostic Message
-   toDiagnostic (SEResourceNotSingleton loc resourceType) =
+   toDiagnostic (SEUnmarkedResource loc resourceType) =
       modifierReport loc
-         ("Resource `" <> typename resourceType <> "` is not a @Singleton")
-         "A resource of a system must be a @Singleton"
-         (Just ("Mark `" <> typename resourceType <> "` @Singleton, or query it as a component in `#(…)`"))
+         ("Type `" <> typename resourceType <> "` is not a @Resource")
+         "Only a @Resource type can be taken after `with`"
+         (Just ("Mark `" <> typename resourceType <> "` @Resource, or query it as a component in `#(…)`"))
 
-   toDiagnostic (SESingletonInQuery loc componentType) =
+   toDiagnostic (SEResourceInQuery loc componentType) =
       modifierReport loc
-         ("Singleton `" <> typename componentType <> "` cannot be a component of an entity")
-         "A singleton is the one resource of a world"
+         ("Resource `" <> typename componentType <> "` cannot be a component of an entity")
+         "A resource is the one value of its type in a world"
          (Just ("Take it as a resource after `with`: `with " <> typename componentType <> "` to read it, `with *" <> typename componentType <> "` to write it"))
 
    toDiagnostic (SEUnmarkedZeroSized loc componentType) =
       modifierReport loc
          ("Type `" <> typename componentType <> "` has no data")
          "A type without data needs a modifier to be queried"
-         (Just "Add @Tag for a marker of entities, or @Singleton for a resource")
+         (Just "Add @Tag for a marker of entities, or @Resource for a resource")
 
    toDiagnostic (SEResultSlotCount loc name expected actual) =
       modifierReport loc
@@ -566,6 +566,12 @@ instance ToDiagnostic SystemError where
       modifierReport loc
          ("The slot of `*" <> typename resourceType <> "` in system " <> show (blue (show name)) <> " is `" <> typename slotType <> "`")
          "The slot of a `*` resource hands it back"
+         (Just ("Write `" <> typename resourceType <> "` for this slot, or `Option " <> typename resourceType <> "` to remove it with `None`"))
+
+   toDiagnostic (SEOptionalPermanent loc name resourceType) =
+      modifierReport loc
+         ("System " <> show (blue (show name)) <> " returns `Option " <> typename resourceType <> "`, but `" <> typename resourceType <> "` is @Permanent")
+         "A @Permanent resource always exists: it is never removed or created"
          (Just ("Write `" <> typename resourceType <> "` for this slot"))
 
 instance ToDiagnostic DefinitionError where

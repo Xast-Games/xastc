@@ -25,6 +25,7 @@ import Xast.Codegen.C.Intrinsics (IntrinsicBody, IntrinsicSite (..), intrinsicBo
 import Xast.Codegen.C.Monad (CCodegen, runCodegen, CCodegenEnv (..))
 import Xast.Codegen.C.Types
 import Xast.Config (PipelineRun (..))
+import Xast.Lowerer.InPlace (allInstructs)
 import Xast.Lowerer.Types
 import Xast.Utils.Generic (todo__, unreachableWith, (|>))
 
@@ -43,7 +44,7 @@ codegen kira typeDefs ecsTags singletons intrinsicDefs app =
          types        <- codegenTypeDefs
          programs     <- forM kira (codegenOne definedIn)
          registration <- codegenRegistration kira app
-         let mainPrograms = maybeToList (fmap codegenMain app)
+         let mainPrograms = maybeToList (fmap (codegenMain (createsQuit kira)) app)
          return (types : programs ++ [registration] ++ mainPrograms)
    in runIdentity (runCodegen generated env)
 
@@ -185,19 +186,24 @@ mainFilename = "main.c"
 
 -- | @int main()@ of a standalone program: creates the world, runs the
 --   pipelines of @[app]@ and destroys the world.
-codegenMain :: App -> CProgram
-codegenMain app =
+codegenMain
+   :: Bool  -- ^ whether a system creates @Quit@
+   -> App
+   -> CProgram
+codegenMain quits app =
    let worldType = CPointer (CStruct "ecs_world_t")
        start =
          [ CDeclStmt { ty = worldType, name = "world", initializer = Just (callNamed "ecs_init" []) }
          , CExprStmt (callNamed "xast_register" [worldVar])
          , CExprStmt (callNamed "setvbuf" [CVar "stdout", CVar "NULL", CVar "_IOFBF", CIntLit outputBufferSize])
          ]
+       loop = if quits then frameLoopUntilQuit app.frames else frameLoop app.frames
+       finish = if quits then finishWithQuitCode else [CReturn (Just (callNamed "ecs_fini" [worldVar]))]
        body = start
          ++ runPipelines app RunOnce
-         ++ [frameLoop app.frames]
+         ++ [loop]
          ++ runPipelines app RunAtExit
-         ++ [CReturn (Just (callNamed "ecs_fini" [worldVar]))]
+         ++ finish
        mainFunction = CFunction
          { linkage = CExternal
          , ty      = CInt
@@ -233,6 +239,48 @@ frameLoop frames =
    in case frames of
       Just count -> CFor { counter = "frame", count = CIntLit (toInteger count), loopBody = [CExprStmt progress, flush] }
       Nothing    -> CWhile { condition = progress, body = CBlock [flush] }
+
+-- | The singleton that ends the program, @Std.ControlFlow.Quit@.
+quitName :: KirName
+quitName = KirName (namespacedName (Module [Ident "Std", Ident "ControlFlow"]) (Ident "Quit"))
+
+-- | Whether a system creates @Quit@; only then does @main@ look for it.
+createsQuit :: [Kira] -> Bool
+createsQuit kira =
+   let instructs = L.forFlat kira $ \program ->
+         L.forFlat program.systems (\system -> allInstructs system.body.instructs)
+   in any isQuitCreated instructs
+
+isQuitCreated :: KirInstruct -> Bool
+isQuitCreated = \case
+   KirSetResource { component } -> component == quitName
+   _                             -> False
+
+-- | @ecs_has_id(world, ecs_id(Std_ControlFlow_Quit), ecs_id(Std_ControlFlow_Quit))@
+quitExists :: CExpr
+quitExists = callNamed "ecs_has_id" [worldVar, ecsComponentId quitName, ecsComponentId quitName]
+
+-- | Runs the frames until @Quit@ exists, which is checked before each frame,
+--   so @Quit@ created by a @once@ system runs no frame at all.
+frameLoopUntilQuit :: Maybe Int -> CStmt
+frameLoopUntilQuit frames =
+   let progress = callNamed "ecs_progress" [worldVar, CIntLit 0]
+       flush = CExprStmt (callNamed "fflush" [CVar "stdout"])
+       stopOnQuit = CIf { condition = quitExists, thenBranch = [CBreak], elseBranch = Nothing }
+       notQuit = CUnary { unaryOperator = Not, operand = quitExists }
+   in case frames of
+      Just count -> CFor { counter = "frame", count = CIntLit (toInteger count), loopBody = [stopOnQuit, CExprStmt progress, flush] }
+      Nothing    -> CWhile { condition = CBinary { binaryOperator = And, left = notQuit, right = progress }, body = CBlock [flush] }
+
+-- | Destroys the world and returns the code of @Quit@, or 0 without it.
+finishWithQuitCode :: [CStmt]
+finishWithQuitCode =
+   let quit = CUnary Deref (callNamed "ecs_singleton_get" [worldVar, CVar quitName.text])
+       code = CConditional { condition = quitExists, whenTrue = CMember quit "code", whenFalse = CIntLit 0 }
+   in [ CDeclStmt { ty = CInt, name = "code", initializer = Just code }
+      , CExprStmt (callNamed "ecs_fini" [worldVar])
+      , CReturn (Just (CVar "code"))
+      ]
 
 -- | A type without data is its own id; a component has an id of its own.
 termId :: KirBinding -> CExpr
@@ -359,19 +407,23 @@ codegenOne definedIn kira = do
 
    return CProgram {..}
 
--- | The ids of the singletons the systems of a module create. The
+-- | The ids of the singletons the systems of a module create or remove. The
 --   registration defines them; the module only refers to them.
 createdSingletonIds :: Kira -> [CDecl]
 createdSingletonIds kira =
-   let created = L.dedup
-         [ (component, isUnitType setType)
-         | system <- kira.systems
-         , KirSetSingleton setType component _ <- system.body.instructs
-         ]
+   let created = L.dedup $ L.forFlat kira.systems $ \system ->
+         L.forMaybe (allInstructs system.body.instructs) singletonChange
        declaration (component, withoutData) =
          let kind = if withoutData then EcsTagId else EcsComponentId
          in CEcsExtern EcsDeclaration { kind = kind, name = component }
    in map declaration created
+
+-- | The singleton an instruction creates or removes, and whether it has no data.
+singletonChange :: KirInstruct -> Maybe (KirName, Bool)
+singletonChange = \case
+   KirSetResource { ty, component }    -> Just (component, isUnitType ty)
+   KirRemoveResource { ty, component } -> Just (component, isUnitType ty)
+   _                                    -> Nothing
 
 -- | The module of every function and system.
 functionModules :: [Kira] -> M.Map KirName Module
@@ -461,7 +513,7 @@ systemInstructions block = case block.term of
 isEntityBinding :: KirBinding -> Bool
 isEntityBinding binding = case binding.bindSrc of
    SrcEntity    -> True
-   SrcSingleton -> False
+   SrcResource -> False
 
 -- | The counter of the loop over the entities of a table.
 entityIndex :: Text
@@ -478,7 +530,7 @@ declareField index binding
       let bindingType = typeToCType binding.bindType
           name = case binding.bindSrc of
             SrcEntity    -> fieldArrayName index
-            SrcSingleton -> bindingName (KirBindingId index)
+            SrcResource -> bindingName (KirBindingId index)
           access = CInvoke (CVar "ecs_field")
             [ CExprArg (CVar "it")
             , CTypeArg bindingType
@@ -542,8 +594,11 @@ codegenInstruct = \case
       DestBinding {}    -> assignToDest dest value
       DestField {}      -> assignToDest dest value
    
-   KirSetSingleton setType component value ->
+   KirSetResource setType component value ->
       pure [CExprStmt (setSingleton setType component value)]
+
+   KirRemoveResource removedType component ->
+      pure [CExprStmt (removeSingleton removedType component)]
 
    KirConstruct { ty = builtType, ctor = ctor, args = fields, dst = KirName resultName } -> do
       env <- ask
@@ -569,6 +624,14 @@ setSingleton setType component value =
    in if isUnitType setType
       then callNamed "ecs_add_id" [world, typeName, typeName]
       else callNamed "ecs_singleton_set_ptr" [world, typeName, CUnary AddrOf (valueToExpr value)]
+
+-- | E.g. @ecs_remove_id((*it).world, ecs_id(Main_Gravity), ecs_id(Main_Gravity))@;
+--   a singleton without data is its own id.
+removeSingleton :: Type -> KirName -> CExpr
+removeSingleton removedType component =
+   let world = CMember (CUnary Deref (CVar "it")) "world"
+       singletonId = if isUnitType removedType then CVar component.text else ecsComponentId component
+   in callNamed "ecs_remove_id" [world, singletonId, singletonId]
 
 -- | A static inline C function for one intrinsic instance.
 --   The body comes from 'intrinsicBodies'.

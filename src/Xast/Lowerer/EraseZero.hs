@@ -14,8 +14,8 @@ import Xast.Utils.Generic ((|>), unreachableWith)
 data EraseResult = EraseResult
    { programs  :: [Kira]
    , types     :: [KirTypeDef]
-   , ecsTags    :: [KirName]  -- ^ zero-sized @Tag and @Singleton types: they have no data
-   , singletons :: [KirName]  -- ^ every @Singleton type, with data or without
+   , ecsTags    :: [KirName]  -- ^ zero-sized @Tag and @Resource types: they have no data
+   , resources :: [KirName]  -- ^ every @Resource type, with data or without
    }
 
 eraseZeroSized :: [Kira] -> [KirTypeDef] -> EraseResult
@@ -38,11 +38,11 @@ eraseZeroSized kira typeDefs =
                , mods = typeDef.mods
                }
        tags = zeroTypeDefs
-         |> filter (\typeDef -> isTag typeDef || isSingleton typeDef)
+         |> filter (\typeDef -> isTag typeDef || isResource typeDef)
          |> filter (not . isPermanent)
          |> map (.name)
-       singletons = typeDefs
-         |> filter (\typeDef -> isSingleton typeDef && not (isPermanent typeDef))
+       resources = typeDefs
+         |> filter (\typeDef -> isResource typeDef && not (isPermanent typeDef))
          |> map (.name)
        erasedKira = L.forEach kira (eraseProgram context)
 
@@ -50,7 +50,7 @@ eraseZeroSized kira typeDefs =
       { programs   = erasedKira
       , types      = erasedTypeDefs
       , ecsTags    = tags
-      , singletons = singletons
+      , resources = resources
       }
 
 -- | Drops the zero-sized parameters of an intrinsic instance, as calls drop
@@ -240,7 +240,8 @@ eraseInstruct env = \case
    KirConstruct builtType ctor args dst -> eraseConstruct env builtType ctor args dst
    KirAssign binding value            -> eraseAssign env binding value
    KirStore storedType dest value     -> eraseStore env storedType dest value
-   KirSetSingleton setType component value -> (env, [eraseSetSingleton env setType component value])
+   KirSetResource setType component value -> (env, [eraseSetResource env setType component value])
+   KirRemoveResource removedType component -> (env, [eraseRemoveResource env removedType component])
    KirField fieldType src ctor fieldName dst -> eraseField env fieldType src ctor fieldName dst
    KirMatch matchType scrutinee arms fallback dest exhaustive ->
       eraseMatch env matchType scrutinee arms fallback dest exhaustive
@@ -295,11 +296,16 @@ eraseAssign env binding value
    | isErasedValue env value               = (env, [])
    | otherwise                             = (env, [KirAssign binding value])
 
--- | A singleton without data is still created, only without a value.
-eraseSetSingleton :: ErasureEnv -> Type -> KirName -> KirValue -> KirInstruct
-eraseSetSingleton env setType component value
-   | isZeroSized env.context.zstTypes setType = KirSetSingleton (TyTuple []) component KirUnit
-   | otherwise                                = KirSetSingleton setType component value
+-- | A resource without data is still created, only without a value.
+eraseSetResource :: ErasureEnv -> Type -> KirName -> KirValue -> KirInstruct
+eraseSetResource env setType component value
+   | isZeroSized env.context.zstTypes setType = KirSetResource (TyTuple []) component KirUnit
+   | otherwise                                = KirSetResource setType component value
+
+eraseRemoveResource :: ErasureEnv -> Type -> KirName -> KirInstruct
+eraseRemoveResource env removedType component
+   | isZeroSized env.context.zstTypes removedType = KirRemoveResource (TyTuple []) component
+   | otherwise                                    = KirRemoveResource removedType component
 
 -- | Storing a zero-sized value is dropped. A local that was to hold it becomes
 --   erased, so later uses of that local disappear too.

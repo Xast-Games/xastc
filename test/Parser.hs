@@ -1443,11 +1443,11 @@ systemTests = TestLabel "Systems" $ TestList
 
    , TestCase $
       assertParsesIgnoringLocations withTestLocationSystem system
-         "@Label(Physics) system Move -> ();"
+         "@Pipeline(Physics) system Move -> ();"
          (SysDef $
             SystemDef
                   testLocation
-                  [ModLabel $ Ident "Physics"]
+                  [ModPipeline $ Ident "Physics"]
                   (Ident "Move")
                   []
                   (loc $ TyTuple [])
@@ -1996,8 +1996,8 @@ withTestLocationModuleDef (ModuleDef _ name export) = ModuleDef testLocation nam
 
 withTestLocationSystem :: System Parsed -> System Parsed
 withTestLocationSystem = \case
-   SysDef (SystemDef _ modifiers name entities retType singletons) ->
-      SysDef (SystemDef testLocation modifiers name entities retType singletons)
+   SysDef (SystemDef _ modifiers name entities retType resources) ->
+      SysDef (SystemDef testLocation modifiers name entities retType resources)
    SysImpl (SystemImpl _ name entities with body) ->
       SysImpl (SystemImpl testLocation name entities with body)
 

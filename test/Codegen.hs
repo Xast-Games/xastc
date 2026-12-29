@@ -77,13 +77,13 @@ systemTests = TestList
       source <- systemSource
       assertBool "a return in the system" (not ("return" `T.isInfixOf` snd (T.breakOn "void T_Step(ecs_iter_t* it) {" source)))
 
-   , TestLabel "a system of singletons runs its body once, without a loop" $ TestCase $ do
+   , TestLabel "a system of resources runs its body once, without a loop" $ TestCase $ do
       source <- sourceOf
-         [ "@Singleton @Pod type Gravity = Gravity { g : Int };"
+         [ "@Resource @Pod type Gravity = Gravity { g : Int };"
          , "system Count with *Gravity -> Gravity;"
          , "system Count with gravity = gravity { g = gravity.g + 1 };"
          ]
-      assertBool "the singleton is not taken" ("T_Gravity* _b0 = ecs_field(it, T_Gravity, 0);" `T.isInfixOf` source)
+      assertBool "the resource is not taken" ("T_Gravity* _b0 = ecs_field(it, T_Gravity, 0);" `T.isInfixOf` source)
       assertBool "a loop over the entities" (not ("for (" `T.isInfixOf` source))
    ]
 
@@ -106,7 +106,11 @@ sourceOf = generatedFile "src/T.h"
 
 -- | One generated file of module @T@ with the declarations, e.g. @xast_register.h@.
 generatedFile :: FilePath -> [Text] -> IO Text
-generatedFile path declarations = Analyzer.analyze (Analyzer.inModule declarations) >>= \case
+generatedFile path declarations = generatedFileOf path (Analyzer.inModule declarations)
+
+-- | One generated file of the modules.
+generatedFileOf :: FilePath -> [Text] -> IO Text
+generatedFileOf path sources = Analyzer.analyze sources >>= \case
    Left errors    -> assertFailure ("unexpected errors: " <> show errors)
    Right analysis ->
       let programs = (generate analysis).programs
@@ -139,7 +143,7 @@ registrationTests = TestList
    , TestLabel "a permanent resource is not registered and has no term" $ TestCase $ do
       source <- generatedFile "xast_register.h"
          [ "@Pod type Pos = Pos { x : Int };"
-         , "@Singleton @Permanent type Out = Out;"
+         , "@Resource @Permanent type Out = Out;"
          , "system Print #(Pos) with *Out -> (Pos, Out);"
          , "system Print pos with out = (pos, out);"
          ]
@@ -152,7 +156,7 @@ registrationTests = TestList
 
 creationTests :: Test
 creationTests = TestList
-   [ TestLabel "a created singleton is set in the world" $ TestCase $ do
+   [ TestLabel "a created resource is set in the world" $ TestCase $ do
       source <- sourceOf creatingDeclarations
       assertHas source "ecs_singleton_set_ptr((*it).world, T_Gravity, &"
       assertHas source "ecs_add_id((*it).world, T_Quit, T_Quit);"
@@ -171,15 +175,51 @@ creationTests = TestList
    , TestLabel "a system that only creates has no query" $ TestCase $ do
       source <- generatedFile "xast_register.h" creatingDeclarations
       assertBool "query terms" (not (".query.terms" `T.isInfixOf` source))
+
+   , TestLabel "None of a `*` slot removes the resource, Some writes it" $ TestCase $ do
+      source <- generatedFileOf "src/T.h" (Analyzer.inModuleWithOption optionalDeclarations)
+      assertHas source "ecs_remove_id((*it).world, ecs_id(T_Gravity), ecs_id(T_Gravity));"
+      assertHas source "*_b0 = "
+
+   , TestLabel "a resource without data is removed by its own id" $ TestCase $ do
+      source <- generatedFileOf "src/T.h" (Analyzer.inModuleWithOption optionalDeclarations)
+      assertHas source "ecs_remove_id((*it).world, T_Paused, T_Paused);"
+
+   , TestLabel "Some of a created resource sets it" $ TestCase $ do
+      source <- generatedFileOf "src/T.h" (Analyzer.inModuleWithOption optionalDeclarations)
+      assertHas source "ecs_singleton_set_ptr((*it).world, T_Score, &"
+
+   , TestLabel "the module refers to the ids of what it removes or may create" $ TestCase $ do
+      source <- generatedFileOf "src/T.h" (Analyzer.inModuleWithOption optionalDeclarations)
+      assertHas source "extern ECS_COMPONENT_DECLARE(T_Gravity);"
+      assertHas source "extern ECS_TAG_DECLARE(T_Paused);"
+      assertHas source "extern ECS_COMPONENT_DECLARE(T_Score);"
    ]
 
--- | A system that creates a singleton with data and one without.
-creatingDeclarations :: [Text]
-creatingDeclarations =
-   [ "@Singleton"
+-- | Systems whose slots are an @Option@: one may remove its resource, one creates a resource or not.
+optionalDeclarations :: [Text]
+optionalDeclarations =
+   [ "@Resource"
    , "@Pod"
    , "type Gravity = Gravity { g : Int };"
-   , "@Singleton"
+   , "@Resource"
+   , "type Paused = Paused;"
+   , "@Resource"
+   , "@Pod"
+   , "type Score = Score { points : Int };"
+   , "system Clean with *Gravity, *Paused -> (Option Gravity, Option Paused);"
+   , "system Clean with gravity paused = (if gravity.g == 0 then None else Some gravity, None);"
+   , "system Setup -> Option Score;"
+   , "system Setup = Some (Score { points = 1 });"
+   ]
+
+-- | A system that creates a resource with data and one without.
+creatingDeclarations :: [Text]
+creatingDeclarations =
+   [ "@Resource"
+   , "@Pod"
+   , "type Gravity = Gravity { g : Int };"
+   , "@Resource"
    , "type Quit = Quit;"
    , "system Setup -> (Gravity, Quit);"
    , "system Setup = (Gravity { g = 1 }, Quit);"
@@ -200,13 +240,13 @@ intrinsicTests = TestList
       assertPrints (CStringLit "a\"b\\c\n") "\"a\\\"b\\\\c\\n\""
    ]
 
--- | A system that prints a field of a singleton through a permanent console.
+-- | A system that prints a field of a resource through a permanent console.
 printingDeclarations :: [Text]
 printingDeclarations =
-   [ "@Singleton"
+   [ "@Resource"
    , "@Permanent"
    , "type Console = Console;"
-   , "@Singleton"
+   , "@Resource"
    , "@Pod"
    , "type Counter = Counter { n : Int };"
    , "@Intrinsic"
@@ -219,13 +259,13 @@ assertHas :: Text -> Text -> Assertion
 assertHas source expected =
    assertBool ("no `" <> T.unpack expected <> "` in\n" <> T.unpack source) (expected `T.isInfixOf` source)
 
--- | A component, a tag, and singletons with and without data.
+-- | A component, a tag, and resources with and without data.
 registeredDeclarations :: [Text]
 registeredDeclarations =
    [ "@Pod type Pos = Pos { x : Int };"
    , "@Tag type Enemy = Enemy;"
-   , "@Singleton type Console = Console;"
-   , "@Singleton @Pod type Gravity = Gravity { g : Int };"
+   , "@Resource type Console = Console;"
+   , "@Resource @Pod type Gravity = Gravity { g : Int };"
    , "system Fall #(Pos, Enemy) with *Console, Gravity -> (Pos, Console);"
    , "system Fall pos enemy with console gravity = (Pos { x = pos.x + gravity.g }, console);"
    ]

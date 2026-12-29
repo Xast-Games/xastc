@@ -101,7 +101,7 @@ declareFn ident funcDef@(FuncDef loc _ fnIdent fnArgs _) = do
 declareType :: Ident -> TypeDef -> SemAnalyzer ()
 declareType ident typeDef@(TypeDef loc modifiers _ generics ctors) = do
    checkTagType typeDef
-   checkTagSingleton typeDef
+   checkTagResource typeDef
    checkPermanent typeDef
 
    QualifiedName currentModule _ <- qualify ident
@@ -140,17 +140,17 @@ checkTagType typeDef =
    in when (isTag && not (isPlainMarker typeDef)) $
          errSem invalidTag
 
-checkTagSingleton :: TypeDef -> SemAnalyzer ()
-checkTagSingleton typeDef =
-   when (ModTag `elem` typeDef.modifiers && ModSingleton `elem` typeDef.modifiers) $
-      errSem (SETagSingletonConflict typeDef.location typeDef.name)
+checkTagResource :: TypeDef -> SemAnalyzer ()
+checkTagResource typeDef =
+   when (ModTag `elem` typeDef.modifiers && ModResource `elem` typeDef.modifiers) $
+      errSem (SETagResourceConflict typeDef.location typeDef.name)
 
--- | A @Permanent type is a zero-sized singleton: it always exists, so nothing creates it.
+-- | A @Permanent type is a zero-sized resource: it always exists, so nothing creates it.
 checkPermanent :: TypeDef -> SemAnalyzer ()
 checkPermanent typeDef =
    when (ModPermanent `elem` typeDef.modifiers) $ do
-      unless (ModSingleton `elem` typeDef.modifiers) $
-         errSem (SEPermanentNotSingleton typeDef.location typeDef.name)
+      unless (ModResource `elem` typeDef.modifiers) $
+         errSem (SEPermanentNotResource typeDef.location typeDef.name)
       unless (isPlainMarker typeDef) $
          errSem (SEPermanentWithData typeDef.location typeDef.name)
 

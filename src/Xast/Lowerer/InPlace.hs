@@ -233,7 +233,8 @@ usedValues = \case
    KirConstruct { args }        -> args
    KirAssign { value }          -> [value]
    KirStore { dest, value }     -> value : destValues dest
-   KirSetSingleton { value }    -> [value]
+   KirSetResource { value }    -> [value]
+   KirRemoveResource {}        -> []
    KirField { src }             -> [src]
    KirMatch { scrutinee, arms, fallback, dest } ->
       let branches = map (.branch) arms ++ maybeToList fallback
@@ -251,7 +252,8 @@ mapValues change = \case
    KirConstruct {..}    -> KirConstruct { args = map change args, .. }
    KirAssign {..}       -> KirAssign { value = change value, .. }
    KirStore {..}        -> KirStore { dest = mapDest change dest, value = change value, .. }
-   KirSetSingleton {..} -> KirSetSingleton { value = change value, .. }
+   KirSetResource {..} -> KirSetResource { value = change value, .. }
+   removal@KirRemoveResource {} -> removal
    KirField {..}        -> KirField { src = change src, .. }
    KirMatch {..}        -> KirMatch
       { scrutinee = change scrutinee

@@ -28,17 +28,17 @@ systemDef modifiers = withLoc $ do
    _           <- symbol "system"
    name        <- typeIdent
    entities    <- many queriedEntity
-   singletons  <- systemSingletons
+   resources  <- systemResources
    _           <- symbol "->"
    retType     <- located type'
    _           <- endOfStmt
 
    return $ \location -> SystemDef {..}
 
-systemSingletons :: Parser [Located MarkedType]
-systemSingletons =
-   let optionalSingletons = optional (symbol "with" *> markedType `sepEndBy1` symbol ",")
-   in fromMaybe [] <$> optionalSingletons
+systemResources :: Parser [Located MarkedType]
+systemResources =
+   let optionalResources = optional (symbol "with" *> markedType `sepEndBy1` symbol ",")
+   in fromMaybe [] <$> optionalResources
 
 queriedEntity :: Parser QueriedEntity
 queriedEntity = QueriedEntity <$>

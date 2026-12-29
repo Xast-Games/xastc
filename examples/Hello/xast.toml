@@ -5,25 +5,23 @@ author  = "Xast Platform"
 modules = ["Main"]
 
 [api]
-labels     = []
+pipelines  = []
 components = []
 
 [app]
+default-pipeline = "Update"
 
 [[app.pipeline]]
-name    = "setup"
-run     = "once"
-systems = ["Greet"]
+name = "Setup"
+run  = "once"
 
 [[app.pipeline]]
-name    = "update"
-run     = "every-frame"
-systems = ["Count"]
+name = "Update"
+run  = "every-frame"
 
 [[app.pipeline]]
-name    = "shutdown"
-run     = "at-exit"
-systems = ["Total"]
+name = "Shutdown"
+run  = "at-exit"
 
 [app.stop]
 frames = 3

@@ -8,5 +8,5 @@ modules = [
 ]
 
 [api]
-labels = []
+pipelines = []
 components = []

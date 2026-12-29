@@ -139,11 +139,11 @@ data ModifierError
       { location :: Location
       , typeName :: TypeName
       }
-   | SETagSingletonConflict
+   | SETagResourceConflict
       { location :: Location
       , typeName :: TypeName
       }
-   | SEPermanentNotSingleton
+   | SEPermanentNotResource
       { location :: Location
       , typeName :: TypeName
       }
@@ -287,11 +287,11 @@ instance ToSemError OwnershipError where
 
 -- | A system signature that does not fit the ECS.
 data SystemError
-   = SEResourceNotSingleton
+   = SEUnmarkedResource
       { location     :: Location  -- ^ the resource after @with@
       , resourceType :: Type
       }
-   | SESingletonInQuery
+   | SEResourceInQuery
       { location      :: Location  -- ^ the component in @#(…)@
       , componentType :: Type
       }
@@ -316,6 +316,12 @@ data SystemError
       , name         :: SystemName
       , resourceType :: Type      -- ^ the @*@ resource of the slot
       , slotType     :: Type
+      }
+   -- | @Option@ of a @Permanent resource, which can be neither removed nor created.
+   | SEOptionalPermanent
+      { location     :: Location  -- ^ the result type
+      , name         :: SystemName
+      , resourceType :: Type
       }
    deriving Show
 
@@ -572,19 +578,19 @@ data XastError
       }
    deriving Show
 
--- | A mistake in the @[app]@ table of xast.toml.
+-- | A mistake in the @[app]@ table of xast.toml, or a system it cannot run.
 data AppError
-   = AppUnknownSystem
-      { system :: Text  -- ^ as written, e.g. @Move@
+   = AppUnknownPipeline
+      { system   :: Text  -- ^ e.g. @Main.Move@
+      , pipeline :: Text  -- ^ as its @Pipeline names it
       }
-   | AppAmbiguousSystem
-      { system  :: Text
-      , declaringModules :: [Module]  -- ^ each declares a system of that name
-      }
-   | AppSystemNotScheduled
+   | AppNoPipeline
       { system :: Text
       }
-   | AppSystemScheduledTwice
-      { system :: Text
+   | AppUnknownDefaultPipeline
+      { pipeline :: Text
+      }
+   | AppPipelineDeclaredTwice
+      { pipeline :: Text
       }
    deriving Show

@@ -33,7 +33,7 @@ data Location = Location
 sortLocByPos :: Location -> Location -> Ordering
 sortLocByPos a b = compare a.pos b.pos
 
--- | A modifier's name, without its arguments, e.g. @\@Label@ for @\@Label(Physics)@.
+-- | A modifier's name, without its arguments, e.g. @\@Pipeline@ for @\@Pipeline(Physics)@.
 displayModifier :: Modifier -> String
 displayModifier = \case
    ModSharedVariant _      -> "@SharedVariant"
@@ -42,9 +42,9 @@ displayModifier = \case
    ModDeprecated _         -> "@Deprecated"
    ModCompileTime          -> "@CompileTime"
    ModCompDispatchMode _   -> "@Mode"
-   ModLabel _              -> "@Label"
+   ModPipeline _           -> "@Pipeline"
    ModParallel             -> "@Parallel"
-   ModSingleton            -> "@Singleton"
+   ModResource            -> "@Resource"
    ModPermanent            -> "@Permanent"
    ModCopyable _           -> "@Copyable"
    ModPod                  -> "@Pod"
@@ -61,10 +61,10 @@ data Modifier
    | ModDeprecated Text
    | ModCompileTime
    | ModCompDispatchMode ComponentDispatchMode
-   | ModLabel Ident
+   | ModPipeline Ident
    | ModParallel
-   | ModSingleton
-   | ModPermanent                      -- ^ a zero-sized singleton that always exists and is never removed
+   | ModResource
+   | ModPermanent                      -- ^ a zero-sized resource that always exists and is never removed
    | ModCopyable (Maybe FunctionName)  -- ^ with the function that copies it, e.g. @\@Copyable(cloneVec)@
    | ModPod                            -- ^ copied bit by bit
    | ModDrop FunctionName              -- ^ the function called at the last use, e.g. @\@Drop(dropVec)@
@@ -91,9 +91,9 @@ modifierTargets = \case
    ModDeprecated _         -> [OnFunction]
    ModCompileTime          -> [OnFunction, OnExternFunction]
    ModCompDispatchMode _   -> [OnSystem]
-   ModLabel _              -> [OnSystem]
+   ModPipeline _           -> [OnSystem]
    ModParallel             -> [OnSystem]
-   ModSingleton            -> [OnType]
+   ModResource            -> [OnType]
    ModPermanent            -> [OnType]
    ModCopyable _           -> [OnType, OnExternType]
    ModPod                  -> [OnType, OnExternType]
@@ -606,7 +606,7 @@ data SystemDef = SystemDef
    , name       :: SystemName
    , entities   :: [QueriedEntity]
    , retType    :: Located Type
-   , singletons :: [Located MarkedType]
+   , resources :: [Located MarkedType]
    }
    deriving (Eq, Show)
 

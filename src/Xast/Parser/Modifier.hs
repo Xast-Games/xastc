@@ -22,9 +22,9 @@ modifier = "@" *> choice
    , ModDeprecated         <$ symbol "Deprecated" <*> between (symbol "(") (symbol ")") (stringLiteral <?> "string literal")
    , ModCompileTime        <$ symbol "CompileTime"
    , ModCompDispatchMode   <$ symbol "Mode" <*> between (symbol "(") (symbol ")") compDispatchMode
-   , ModLabel              <$ symbol "Label" <*> between (symbol "(") (symbol ")") (typeIdent <?> "CamelCase system pipeline label ident")
+   , ModPipeline           <$ symbol "Pipeline" <*> between (symbol "(") (symbol ")") (typeIdent <?> "CamelCase pipeline name")
    , ModParallel           <$ symbol "Parallel"
-   , ModSingleton          <$ symbol "Singleton"
+   , ModResource          <$ symbol "Resource"
    , ModPermanent          <$ symbol "Permanent"
    , ModCopyable           <$ symbol "Copyable" <*> optional (between (symbol "(") (symbol ")") (fnIdent <?> "copy function name"))
    , ModPod                <$ symbol "Pod"
@@ -51,7 +51,7 @@ compDispatchMode = choice
    , CDMStrict    <$ symbol "Strict"
    ] <?> "a valid component dispatch mode (Dynamic, Safe, or Strict)"
 
--- | Fails the parse if a modifier is written twice, e.g. @\@Label(A) \@Label(B)@.
+-- | Fails the parse if a modifier is written twice, e.g. @\@Pipeline(A) \@Pipeline(B)@.
 noRepeatedModifiers :: [Modifier] -> Parser [Modifier]
 noRepeatedModifiers mods = case firstRepeated (map displayModifier mods) of
    Just name -> fail ("modifier `" ++ name ++ "` cannot be used more than once")

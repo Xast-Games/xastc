@@ -109,41 +109,47 @@ parsePart name t =
          "invalid " <> name <> " version: " <> t
 
 data ApiConfig = ApiConfig
-   { labels :: [Text]
+   { pipelines  :: [Text]  -- ^ the pipelines a library gives to its host
    , components :: [Text]
    }
    deriving (Eq, Show, Generic)
 
 apiConfigCodec :: TomlCodec ApiConfig
 apiConfigCodec = ApiConfig
-   <$> Toml.arrayOf Toml._Text "labels"     .= (.labels)
+   <$> Toml.arrayOf Toml._Text "pipelines"  .= (.pipelines)
    <*> Toml.arrayOf Toml._Text "components" .= (.components)
 
--- | The @[app]@ table: how the generated @main@ runs the systems.
+-- | The @[app]@ table: how the generated @main@ runs the pipelines.
+--   A system names its pipeline with @Pipeline, or is in the default one.
 data AppConfig = AppConfig
-   { pipelines :: [PipelineConfig]
-   , stop      :: StopConfig
+   { defaultPipeline :: Maybe Text  -- ^ of the systems without @Pipeline
+   , pipelines       :: [PipelineConfig]
+   , stop            :: StopConfig
    }
    deriving (Eq, Show, Generic)
 
 appConfigCodec :: TomlCodec AppConfig
 appConfigCodec = AppConfig
-   <$> Toml.list pipelineConfigCodec "pipeline" .= (.pipelines)
+   <$> defaultPipelineCodec                     .= (.defaultPipeline)
+   <*> Toml.list pipelineConfigCodec "pipeline" .= (.pipelines)
    <*> stopConfigCodec "stop"                   .= (.stop)
+
+defaultPipelineCodec :: TomlCodec (Maybe Text)
+defaultPipelineCodec =
+   let key = "default-pipeline"
+   in optionalWhen (Toml.KeyNotFound key) (Toml.text key)
 
 -- | One @[[app.pipeline]]@.
 data PipelineConfig = PipelineConfig
-   { name    :: Text
-   , run     :: PipelineRun
-   , systems :: [Text]  -- ^ in the order they run
+   { name :: Text  -- ^ what @Pipeline names, e.g. @Update@
+   , run  :: PipelineRun
    }
    deriving (Eq, Show, Generic)
 
 pipelineConfigCodec :: TomlCodec PipelineConfig
 pipelineConfigCodec = PipelineConfig
-   <$> Toml.text                     "name"    .= (.name)
-   <*> Toml.textBy showRun parseRun  "run"     .= (.run)
-   <*> Toml.arrayOf Toml._Text       "systems" .= (.systems)
+   <$> Toml.text                     "name" .= (.name)
+   <*> Toml.textBy showRun parseRun  "run"  .= (.run)
 
 -- | When a pipeline runs.
 data PipelineRun

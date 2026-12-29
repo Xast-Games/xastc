@@ -3,7 +3,7 @@ module Main exports *
 use Std.Console { Console, printInt }
 
 --| Counts by its step every frame.
-@Singleton
+@Resource
 @Pod
 type Counter = Counter { 
    n : Int, 
@@ -11,11 +11,12 @@ type Counter = Counter {
 };
 
 --| Runs once, before the first frame, and creates the counter.
+@Pipeline(Setup)
 system Greet with *Console -> (Console, Counter);
 system Greet with console = 
    (printInt console 0, Counter { n = 10, step = 5 });
 
---| Runs every frame.
+--| Runs every frame, in the default pipeline.
 system Count with *Console, *Counter -> (Console, Counter);
 system Count with console counter =
    let counterUpdated = counter { n = counter.n + counter.step },
@@ -24,6 +25,7 @@ system Count with console counter =
       (consolePrinted, counterUpdated);
 
 --| Runs once, after the last frame.
+@Pipeline(Shutdown)
 system Total with *Console, Counter -> Console;
 system Total with console counter = 
    printInt console counter.n;

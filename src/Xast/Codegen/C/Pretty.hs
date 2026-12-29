@@ -151,6 +151,7 @@ prettyStmt = \case
       ]
    CReturn Nothing -> "return;"
    CReturn (Just expr) -> "return" <+> prettyExpr expr <> ";"
+   CBreak -> "break;"
    CExprStmt expr -> prettyExpr expr <> ";"
    CDeclStmt declType name Nothing -> prettyType declType <+> pretty name <> ";"
    CDeclStmt declType name (Just expr) -> prettyType declType <+> pretty name <+> "=" <+> prettyExpr expr <> ";"

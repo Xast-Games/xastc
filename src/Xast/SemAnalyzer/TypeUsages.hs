@@ -43,12 +43,12 @@ qualifyStmt imports stmt =
          qualifiedResults <- forM results (qualifyMarked imports)
          return $ StmtExtern (ExtFunc (ExternFunc location modifiers name qualifiedArgs qualifiedResults))
 
-      StmtSystem (SysDef (SystemDef location modifiers name entities retType singletons)) -> do
+      StmtSystem (SysDef (SystemDef location modifiers name entities retType resources)) -> do
          qualifiedEntities <- forM entities $ \(QueriedEntity entityTypes) ->
             QueriedEntity <$> forM entityTypes qualify
          qualifiedRetType <- qualify retType
-         qualifiedSingletons <- forM singletons (qualifyMarked imports)
-         return $ StmtSystem (SysDef (SystemDef location modifiers name qualifiedEntities qualifiedRetType qualifiedSingletons))
+         qualifiedResources <- forM resources (qualifyMarked imports)
+         return $ StmtSystem (SysDef (SystemDef location modifiers name qualifiedEntities qualifiedRetType qualifiedResources))
 
       other -> pure other
 

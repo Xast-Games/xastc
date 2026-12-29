@@ -5,5 +5,5 @@ author  = "Koncepto Sociala"
 modules = ["Main"]
 
 [api]
-labels = ["Setup", "Render", "Update"]
+pipelines = ["Setup", "Render", "Update"]
 components = []

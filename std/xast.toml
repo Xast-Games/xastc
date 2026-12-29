@@ -8,6 +8,7 @@ modules = [
     "Std.BoolUtils",
     "Std.Char",
     "Std.Console",
+    "Std.ControlFlow",
     "Std.Error",
     "Std.Function",
     "Std.Num",
@@ -21,5 +22,5 @@ modules = [
 ]
 
 [api]
-labels = []
+pipelines = []
 components = []

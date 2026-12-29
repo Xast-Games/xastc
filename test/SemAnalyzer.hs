@@ -144,14 +144,14 @@ declarationTests = TestList
    , named "tag type with several constructors" $ assertRejected isInvalidTagType $ inModule
       [ "@Tag type Marker = A | B;" ]
 
-   , named "permanent singleton" $ assertAnalyzes $ inModule
-      [ "@Singleton @Permanent type Console = Console;" ]
+   , named "permanent resource" $ assertAnalyzes $ inModule
+      [ "@Resource @Permanent type Console = Console;" ]
 
-   , named "permanent type that is not a singleton" $ assertRejected isPermanentNotSingleton $ inModule
+   , named "permanent type that is not a resource" $ assertRejected isPermanentNotResource $ inModule
       [ "@Permanent type Console = Console;" ]
 
-   , named "permanent singleton with data" $ assertRejected isPermanentWithData $ inModule
-      [ "@Singleton @Permanent type Time = Time Int;" ]
+   , named "permanent resource with data" $ assertRejected isPermanentWithData $ inModule
+      [ "@Resource @Permanent type Time = Time Int;" ]
    ]
 
 importTests :: Test
@@ -1001,15 +1001,15 @@ systemTests = TestList
       ]
    ]
 
--- | The types the system tests query: components, a tag and singletons.
+-- | The types the system tests query: components, a tag and resources.
 ecsTypes :: [Text]
 ecsTypes =
    [ "type Pos = Pos Int;"
    , "type Vel = Vel Int;"
    , "type Marker = Marker;"
    , "@Tag type Enemy = Enemy;"
-   , "@Singleton type Console = Console;"
-   , "@Singleton type Gravity = Gravity Int;"
+   , "@Resource type Console = Console;"
+   , "@Resource type Gravity = Gravity Int;"
    ]
 
 systemSignatureTests :: Test
@@ -1029,16 +1029,16 @@ systemSignatureTests = TestList
       , "system Move pos vel, other with console gravity = ((vel, pos), (), console);"
       ]
 
-   , named "singleton queried as a component" $ assertRejected isSingletonInQuery $ inModule $ ecsTypes ++
+   , named "resource queried as a component" $ assertRejected isResourceInQuery $ inModule $ ecsTypes ++
       [ "system Move #(Console) -> ();" ]
 
    , named "type without data and without a modifier" $ assertRejected isUnmarkedZeroSized $ inModule $ ecsTypes ++
       [ "system Move #(Marker) -> ();" ]
 
-   , named "resource that is not a singleton" $ assertRejected isResourceNotSingleton $ inModule $ ecsTypes ++
+   , named "resource that is not a resource" $ assertRejected isUnmarkedResource $ inModule $ ecsTypes ++
       [ "system Move with Pos -> ();" ]
 
-   , named "tag as a resource" $ assertRejected isResourceNotSingleton $ inModule $ ecsTypes ++
+   , named "tag as a resource" $ assertRejected isUnmarkedResource $ inModule $ ecsTypes ++
       [ "system Move with Enemy -> ();" ]
 
    , named "written resource without its slot" $ assertRejected isResultSlotCount $ inModule $ ecsTypes ++
@@ -1056,17 +1056,17 @@ systemSignatureTests = TestList
    , named "slot of a written resource with another type" $ assertRejected isInvalidResourceSlot $ inModule $ ecsTypes ++
       [ "system Move #(Pos) with *Console -> ((), Pos);" ]
 
-   , named "a system creates a singleton it does not take" $ assertAnalyzes $ inModule $ ecsTypes ++
+   , named "a system creates a resource it does not take" $ assertAnalyzes $ inModule $ ecsTypes ++
       [ "system Setup -> Gravity;"
       , "system Setup = Gravity 1;"
       ]
 
-   , named "created singletons come after the slots" $ assertAnalyzes $ inModule $ ecsTypes ++
+   , named "created resources come after the slots" $ assertAnalyzes $ inModule $ ecsTypes ++
       [ "system Move #(Pos) with *Console -> (Pos, Console, Gravity);"
       , "system Move pos with console = (pos, console, Gravity 1);"
       ]
 
-   , named "a group slot of several components before a created singleton" $ assertAnalyzes $ inModule $ ecsTypes ++
+   , named "a group slot of several components before a created resource" $ assertAnalyzes $ inModule $ ecsTypes ++
       [ "system Move #(Pos, Vel) -> (Pos, Vel, Gravity);"
       , "system Move pos vel = (pos, vel, Gravity 1);"
       ]
@@ -1074,11 +1074,42 @@ systemSignatureTests = TestList
    , named "a read resource is not replaced" $ assertRejected isResultSlotCount $ inModule $ ecsTypes ++
       [ "system Setup with Gravity -> Gravity;" ]
 
-   , named "a type that is not a singleton is not created" $ assertRejected isResultSlotCount $ inModule $ ecsTypes ++
+   , named "a type that is not a resource is not created" $ assertRejected isResultSlotCount $ inModule $ ecsTypes ++
       [ "system Setup -> Pos;" ]
 
-   , named "a created singleton before a slot" $ assertRejected isInvalidResourceSlot $ inModule $ ecsTypes ++
+   , named "a created resource before a slot" $ assertRejected isInvalidResourceSlot $ inModule $ ecsTypes ++
       [ "system Move with *Console -> (Gravity, Console);" ]
+
+   , named "the slot of a `*` resource may be an Option of it" $ assertAnalyzes $ inModuleWithOption $ ecsTypes ++
+      [ "system Clean with *Gravity -> Option Gravity;"
+      , "system Clean with gravity = None;"
+      ]
+
+   , named "a created resource may be an Option" $ assertAnalyzes $ inModuleWithOption $ ecsTypes ++
+      [ "system Setup with *Console -> (Console, Option Gravity);"
+      , "system Setup with console = (console, Some (Gravity 1));"
+      ]
+
+   , named "an optional slot and an optional created resource" $ assertAnalyzes $ inModuleWithOption $ ecsTypes ++
+      [ "system Swap with *Gravity -> (Option Gravity, Option Console);"
+      , "system Swap with gravity = (None, None);"
+      ]
+
+   , named "an Option of a read resource has no slot" $ assertRejected isResultSlotCount $ inModuleWithOption $ ecsTypes ++
+      [ "system Clean with Gravity -> Option Gravity;" ]
+
+   , named "an Option of another resource is not the slot" $ assertRejected isInvalidResourceSlot $ inModuleWithOption $ ecsTypes ++
+      [ "system Clean with *Gravity -> (Option Pos);" ]
+
+   , named "a permanent resource is never removed" $ assertRejected isOptionalPermanent $ inModuleWithOption $ ecsTypes ++
+      [ "@Resource", "@Permanent", "type Out = Out;"
+      , "system Clean with *Out -> Option Out;"
+      ]
+
+   , named "a permanent resource is never created by an Option" $ assertRejected isOptionalPermanent $ inModuleWithOption $ ecsTypes ++
+      [ "@Resource", "@Permanent", "type Out = Out;"
+      , "system Setup -> Option Out;"
+      ]
 
    , named "a system prints through the console of another module" $ assertAnalyzes
       [ consoleModule
@@ -1104,7 +1135,7 @@ consoleModule :: Text
 consoleModule = moduleSource
    [ "module A exports { Int, Console, printInt }"
    , "@Pod extern type Int;"
-   , "@Singleton"
+   , "@Resource"
    , "@Permanent"
    , "type Console = Console;"
    , "@Intrinsic"
@@ -1310,6 +1341,14 @@ preludeLines =
 inModule :: [Text] -> [Text]
 inModule declarations = [T.unlines (preludeLines ++ declarations)]
 
+-- | Module `T` that uses `Option` of `Std.Option`, as optional result slots need.
+inModuleWithOption :: [Text] -> [Text]
+inModuleWithOption declarations =
+   let optionModule = moduleSource ["module Std.Option exports *", "type Option a = Some a | None;"]
+       (header, prelude) = splitAt 1 preludeLines
+       imports = ["use Std.Option { Option, Some, None }"]
+   in [optionModule, T.unlines (header ++ imports ++ prelude ++ declarations)]
+
 -- | A module with the given header and body lines, for tests with several modules.
 moduleSource :: [Text] -> Text
 moduleSource = T.unlines
@@ -1402,8 +1441,8 @@ isFnRedeclaration = \case { SERedeclarationError (SEFnRedeclaration {}) -> True;
 isExternFnRedeclaration = \case { SERedeclarationError (SEExternFnRedeclaration {}) -> True; _ -> False }
 isExternTypeRedeclaration = \case { SERedeclarationError (SEExternTypeRedeclaration {}) -> True; _ -> False }
 
-isPermanentNotSingleton, isPermanentWithData :: SemError -> Bool
-isPermanentNotSingleton = \case { SEModifierError (SEPermanentNotSingleton {}) -> True; _ -> False }
+isPermanentNotResource, isPermanentWithData :: SemError -> Bool
+isPermanentNotResource = \case { SEModifierError (SEPermanentNotResource {}) -> True; _ -> False }
 isPermanentWithData = \case { SEModifierError (SEPermanentWithData {}) -> True; _ -> False }
 
 isInvalidTagType :: SemError -> Bool
@@ -1433,12 +1472,15 @@ isTypeError = \case { SETypeCheckError (SETypeError {}) -> True; _ -> False }
 isListElementTypeMismatch = \case { SETypeCheckError (SEListElementTypeMismatch {}) -> True; _ -> False }
 isThenElseTypeMismatch = \case { SETypeCheckError (SEThenElseTypeMismatch {}) -> True; _ -> False }
 
-isSingletonInQuery, isUnmarkedZeroSized, isResourceNotSingleton, isResultSlotCount, isInvalidResourceSlot :: SemError -> Bool
-isSingletonInQuery = \case { SESystemError (SESingletonInQuery {}) -> True; _ -> False }
+isResourceInQuery, isUnmarkedZeroSized, isUnmarkedResource, isResultSlotCount, isInvalidResourceSlot :: SemError -> Bool
+isResourceInQuery = \case { SESystemError (SEResourceInQuery {}) -> True; _ -> False }
 isUnmarkedZeroSized = \case { SESystemError (SEUnmarkedZeroSized {}) -> True; _ -> False }
-isResourceNotSingleton = \case { SESystemError (SEResourceNotSingleton {}) -> True; _ -> False }
+isUnmarkedResource = \case { SESystemError (SEUnmarkedResource {}) -> True; _ -> False }
 isResultSlotCount = \case { SESystemError (SEResultSlotCount {}) -> True; _ -> False }
 isInvalidResourceSlot = \case { SESystemError (SEInvalidResourceSlot {}) -> True; _ -> False }
+
+isOptionalPermanent :: SemError -> Bool
+isOptionalPermanent = \case { SESystemError (SEOptionalPermanent {}) -> True; _ -> False }
 
 isNotInGroup, isWrittenTwice, isWrittenMarker :: SemError -> Bool
 isNotInGroup = \case { SESystemError (SEInvalidGroupSlot _ _ _ (NotInGroup _)) -> True; _ -> False }

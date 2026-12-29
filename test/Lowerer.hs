@@ -394,7 +394,7 @@ systemTests :: Test
 systemTests = TestList
    [ named "components, then resources" $ do
       system <- lowerSystem fallSystem "T_Fall"
-      assertEqual "sources" ["entity", "entity", "singleton", "singleton"] (map (sourceName . (.bindSrc)) system.bindings)
+      assertEqual "sources" ["entity", "entity", "resource", "resource"] (map (sourceName . (.bindSrc)) system.bindings)
 
    , named "written by the result slots" $ do
       system <- lowerSystem fallSystem "T_Fall"
@@ -418,16 +418,16 @@ systemTests = TestList
 
    , named "a system of resources only" $ do
       system <- lowerSystem ["system Count with *Gravity -> Gravity;", "system Count with gravity = Gravity 1;"] "T_Count"
-      assertEqual "sources" ["singleton"] (map (sourceName . (.bindSrc)) system.bindings)
+      assertEqual "sources" ["resource"] (map (sourceName . (.bindSrc)) system.bindings)
       assertEqual "written bindings" [0] (writtenBindings system)
 
    , named "a permanent resource has no binding" $ do
       system <- lowerSystem
-         [ "@Singleton @Permanent type Out = Out;"
+         [ "@Resource @Permanent type Out = Out;"
          , "system Print #(Pos) with *Out, Gravity -> (Pos, Out);"
          , "system Print pos with out gravity = (Pos 1, out);"
          ] "T_Print"
-      assertEqual "sources" ["entity", "singleton"] (map (sourceName . (.bindSrc)) system.bindings)
+      assertEqual "sources" ["entity", "resource"] (map (sourceName . (.bindSrc)) system.bindings)
       assertEqual "written bindings" [0] (writtenBindings system)
 
    , named "a system that writes nothing" $ do
@@ -518,7 +518,7 @@ writtenBinding = \case
 sourceName :: KirBindingSrc -> String
 sourceName = \case
    SrcEntity    -> "entity"
-   SrcSingleton -> "singleton"
+   SrcResource -> "resource"
 
 named :: String -> Assertion -> Test
 named label assertion = TestLabel label (TestCase assertion)

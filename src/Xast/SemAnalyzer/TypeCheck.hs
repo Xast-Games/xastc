@@ -52,7 +52,7 @@ typeCheckStmt imports (StmtFunc (FnImpl (FuncImpl implLocation functionName patt
    return $ StmtFunc (FnImpl (FuncImpl implLocation functionName typedPatterns typedExpression))
 
 typeCheckStmt imports (StmtSystem (SysImpl (SystemImpl implLocation systemName entityPatterns maybeWith body))) = do
-   (SystemSig _ signatureEntities signatureResult signatureSingletons) <- fromJust <$> lookupCurrentSystem systemName
+   (SystemSig _ signatureEntities signatureResult signatureResources) <- fromJust <$> lookupCurrentSystem systemName
    -- 0) Check expressions integer bounds
    checkIntegerBounds body
 
@@ -74,14 +74,14 @@ typeCheckStmt imports (StmtSystem (SysImpl (SystemImpl implLocation systemName e
    let typedEntityPatterns = map fst entityResults
    let entityVarMaps = concatMap snd entityResults
 
-   -- 2) match `with` patterns and singleton types count
-   let singletonTypes = map ((.ty) . (.node)) signatureSingletons
+   -- 2) match `with` patterns and resource types count
+   let resourceTypes = map ((.ty) . (.node)) signatureResources
    (typedWith, withVarsList) <- case maybeWith of
       Nothing -> pure (Nothing, [])
       Just withPatterns -> do
-         unless (length withPatterns == length singletonTypes) $
-            errSem (SESystemArityMismatch implLocation systemName (length singletonTypes) (length withPatterns))
-         let patternTypes = singletonTypes ++ repeat TyInvalid
+         unless (length withPatterns == length resourceTypes) $
+            errSem (SESystemArityMismatch implLocation systemName (length resourceTypes) (length withPatterns))
+         let patternTypes = resourceTypes ++ repeat TyInvalid
          inferred <- zipWithM (inferPattern imports) patternTypes withPatterns
          let (typedWithPatterns, varMaps) = unzip inferred
          return (Just typedWithPatterns, varMaps)

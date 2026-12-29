@@ -1,0 +1,27 @@
+[project]
+name    = "countdown"
+version = "0.1.0"
+author  = "Xast Platform"
+modules = ["Main"]
+
+[api]
+pipelines  = []
+components = []
+
+[app]
+default-pipeline = "Update"
+
+[[app.pipeline]]
+name = "Setup"
+run  = "once"
+
+[[app.pipeline]]
+name = "Update"
+run  = "every-frame"
+
+[[app.pipeline]]
+name = "Shutdown"
+run  = "at-exit"
+
+[app.stop]
+frames = 100

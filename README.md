@@ -118,12 +118,13 @@ xastc dump STAGE [DIR]       print one stage: parsed, desugared, kira or c  (-m 
     - [ ] `error`: print the message and the location, then abort (`docs/semantics.md`)
     - [ ] Integer overflow: abort in debug, wrap in release; `wrapping*`, `saturating*`, `checked*` in `Std.Num`; division by zero always aborts (`docs/semantics.md`, 3)
     - [x] A system loops over every entity of a table (`docs/app.md`, 4)
-    - [x] A system writes its result slots: several components of its group and its `*R` resources; a system of singletons runs once, without the loop
-    - [x] A system creates or replaces a singleton it returns without taking it (`system Setup -> Counter;`, `docs/app.md`, 7)
-    - [x] Registering Flecs components, tags, singletons and systems: `xast_register` (`docs/app.md`, 3)
+    - [x] A system writes its result slots: several components of its group and its `*R` resources; a system of resources only runs once, without the loop
+    - [x] A system creates or replaces a resource it returns without taking it (`system Setup -> Counter;`, `docs/app.md`, 7)
+    - [x] `Option` slots: `with *R -> Option R` removes the resource with `None`, `-> Option R` creates it only with `Some` (`docs/app.md`, 7)
+    - [x] Registering Flecs components, tags, resources and systems: `xast_register` (`docs/app.md`, 3)
     - [x] Running a world: the generated `main` and the pipelines of `[app]`, run in sequence (`docs/app.md`, 8)
-    - [x] `@Tag` and `@Singleton` as Flecs tags and singletons, with their errors (`docs/app.md`, 3)
-    - [x] `@Permanent` zero-sized singletons such as `Console`: no term and nothing in Flecs (`docs/app.md`, 3)
+    - [x] `@Tag` and `@Resource` as Flecs tags and singletons, with their errors (`docs/app.md`, 3)
+    - [x] `@Permanent` zero-sized resources such as `Console`: no term and nothing in Flecs (`docs/app.md`, 3)
     - [ ] Flecs terms for `?T`, `!T` and `$T`
     - [ ] Boxing of recursive types
     - [ ] Clones, drops and loops
@@ -152,12 +153,14 @@ xastc dump STAGE [DIR]       print one stage: parsed, desugared, kira or c  (-m 
   - [ ] Linking the C output of dependencies
   - [ ] `[native]` table: headers, include directories, libraries and `pkg-config` packages, passed to the C compiler by `build`
   - [ ] `[app]` table: pipelines, the stop and the generated `main` (`docs/app.md`, 2)
-    - [x] `run` as `"once"`, `"every-frame"` and `"at-exit"`, `systems` by name, `stop.frames`
-    - [ ] `{ fixed = N }`, `after`, `schedule`, `thread`, `workers`, `stop.when`, `{ name, after }` entries
+    - [x] `run` as `"once"`, `"every-frame"` and `"at-exit"`, `stop.frames`
+    - [x] `@Pipeline(Name)` on a system and `default-pipeline`; systems run in the order they are written, a module after the modules it imports
+    - [x] `Std.ControlFlow.Quit` ends the loop, and `main` returns its code (`docs/app.md`, 2)
+    - [ ] `{ fixed = N }`, `after`, `schedule`, `thread`, `workers`, `@After`
 
 - [ ] Standard library
   - [x] `Prelude`, `Bool`, `Char`, `Num`, `Ops`, `Option`, `Result`, `String`, `Error`, `Function`, `Trace`
-  - [ ] ECS singletons
+  - [ ] ECS resources
     - [x] `Console` in `Std.Console`, with the `printInt` intrinsic
     - [ ] `FileSystem`
     - [x] Registering them in the world for `with *R` resources, created by a system

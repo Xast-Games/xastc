@@ -178,6 +178,7 @@ data CStmt
       , count    :: CExpr
       , loopBody :: [CStmt]
       }
+   | CBreak
    | CExprStmt CExpr
    | CDeclStmt
       { ty          :: CType

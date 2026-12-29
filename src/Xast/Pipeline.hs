@@ -206,7 +206,7 @@ appScope project analysis =
 generateFrom :: Lowered -> Maybe App -> Generated
 generateFrom program app =
    let erased = program.erased
-       programs = codegen erased.programs erased.types erased.ecsTags erased.singletons program.intrinsics app
+       programs = codegen erased.programs erased.types erased.ecsTags erased.resources program.intrinsics app
    in Generated { kira = erased.programs, programs = programs }
 
 -- | Every module outside Std implicitly imports Std.Prelude.

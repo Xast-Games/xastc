@@ -1,0 +1,22 @@
+module Std.ControlFlow exports { 
+    Quit(..), 
+    LoopResult(..), loop,
+}
+
+use Std.Num { Int }
+
+--| Ends the program after the current frame; the program returns `code`.
+@Resource
+@Pod
+type Quit = Quit { code : Int };
+
+--| What a step of `loop` gives: the next state, or the result.
+type LoopResult s r
+    = Return r
+    | Continue s;
+
+--| Runs `step` from `state` until it gives `Return`.
+fn loop (s, fn(s) -> LoopResult s r) -> r;
+fn loop state step = match step state with
+    Continue next -> loop next step,
+    Return result -> result;
