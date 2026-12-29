@@ -1,4 +1,6 @@
 {-# LANGUAGE DeriveGeneric #-}
+{-# LANGUAGE GADTs #-}
+{-# LANGUAGE LambdaCase #-}
 {-# LANGUAGE OverloadedStrings #-}
 module Xast.Config where
 
@@ -15,6 +17,8 @@ import Text.Megaparsec (runParser, errorBundlePretty)
 
 import Toml
 
+import Validation (Validation (..))
+
 import Xast.AST
 import Xast.Parser.Headers (module')
 
@@ -22,6 +26,7 @@ data XastConfig = XastConfig
    { projectConfig   :: ProjectConfig
    , apiConfig       :: ApiConfig
    , dependencies    :: M.Map PackageName Dependency  -- ^ Std is not listed: every package but std gets it
+   , appConfig       :: Maybe AppConfig               -- ^ only a standalone program has @[app]@
    }
    deriving (Eq, Show, Generic)
 
@@ -30,6 +35,7 @@ xastConfigCodec = XastConfig
    <$> Toml.table projectConfigCodec "project"  .= (.projectConfig)
    <*> Toml.table apiConfigCodec     "api"      .= (.apiConfig)
    <*> dependenciesCodec "dependencies"         .= (.dependencies)
+   <*> optionalTable appConfigCodec "app"      .= (.appConfig)
 
 -- | A package this one uses, e.g. @physics = { path = "../physics" }@.
 newtype Dependency = Dependency
@@ -113,3 +119,114 @@ apiConfigCodec :: TomlCodec ApiConfig
 apiConfigCodec = ApiConfig
    <$> Toml.arrayOf Toml._Text "labels"     .= (.labels)
    <*> Toml.arrayOf Toml._Text "components" .= (.components)
+
+-- | The @[app]@ table: how the generated @main@ runs the systems.
+data AppConfig = AppConfig
+   { pipelines :: [PipelineConfig]
+   , stop      :: StopConfig
+   , resources :: M.Map Text (M.Map Text ConfigValue)  -- ^ singleton type → field → value
+   }
+   deriving (Eq, Show, Generic)
+
+appConfigCodec :: TomlCodec AppConfig
+appConfigCodec = AppConfig
+   <$> Toml.list pipelineConfigCodec "pipeline" .= (.pipelines)
+   <*> stopConfigCodec "stop"                   .= (.stop)
+   <*> resourcesCodec "resources"               .= (.resources)
+
+-- | One @[[app.pipeline]]@.
+data PipelineConfig = PipelineConfig
+   { name    :: Text
+   , run     :: PipelineRun
+   , systems :: [Text]  -- ^ in the order they run
+   }
+   deriving (Eq, Show, Generic)
+
+pipelineConfigCodec :: TomlCodec PipelineConfig
+pipelineConfigCodec = PipelineConfig
+   <$> Toml.text                     "name"    .= (.name)
+   <*> Toml.textBy showRun parseRun  "run"     .= (.run)
+   <*> Toml.arrayOf Toml._Text       "systems" .= (.systems)
+
+-- | When a pipeline runs.
+data PipelineRun
+   = RunOnce        -- ^ @"once"@, before the first frame
+   | RunEveryFrame  -- ^ @"every-frame"@
+   | RunAtExit      -- ^ @"at-exit"@, after the last frame
+   deriving (Eq, Show, Generic)
+
+showRun :: PipelineRun -> Text
+showRun = \case
+   RunOnce       -> "once"
+   RunEveryFrame -> "every-frame"
+   RunAtExit     -> "at-exit"
+
+parseRun :: Text -> Either Text PipelineRun
+parseRun = \case
+   "once"        -> Right RunOnce
+   "every-frame" -> Right RunEveryFrame
+   "at-exit"     -> Right RunAtExit
+   other         -> Left ("unknown run `" <> other <> "`, expected once, every-frame or at-exit")
+
+-- | @[app.stop]@: without it, the program runs until it is stopped from outside.
+newtype StopConfig = StopConfig
+   { frames :: Maybe Int  -- ^ stop after this many frames, e.g. in tests
+   }
+   deriving (Eq, Show, Generic)
+
+stopConfigCodec :: Toml.Key -> TomlCodec StopConfig
+stopConfigCodec key =
+   let framesCodec = optionalWhen (Toml.KeyNotFound "frames") (Toml.int "frames")
+       tableCodec = StopConfig <$> framesCodec .= (.frames)
+       noStop = StopConfig { frames = Nothing }
+   in Toml.dimap Just (fromMaybe noStop) (optionalTable tableCodec key)
+
+-- | @[app.resources]@, e.g. @Gravity = { g = 1 }@; empty when missing.
+resourcesCodec :: Toml.Key -> TomlCodec (M.Map Text (M.Map Text ConfigValue))
+resourcesCodec key =
+   let fieldsCodec = Toml.tableMap Toml._KeyText (Toml.match configValueBiMap)
+       tableCodec = Toml.tableMap Toml._KeyText fieldsCodec key
+   in Toml.dimap Just (fromMaybe M.empty) (optionalWhen (Toml.TableNotFound key) tableCodec)
+
+-- | The value of a field of a resource.
+data ConfigValue
+   = ConfigInteger Integer
+   | ConfigDouble Double
+   | ConfigBool Bool
+   deriving (Eq, Show, Generic)
+
+configValueBiMap :: Toml.TomlBiMap ConfigValue Toml.AnyValue
+configValueBiMap = Toml.BiMap
+   { forward  = Right . anyValueOf
+   , backward = configValueOf
+   }
+
+anyValueOf :: ConfigValue -> Toml.AnyValue
+anyValueOf = \case
+   ConfigInteger whole   -> Toml.AnyValue (Toml.Integer whole)
+   ConfigDouble fraction -> Toml.AnyValue (Toml.Double fraction)
+   ConfigBool truth      -> Toml.AnyValue (Toml.Bool truth)
+
+configValueOf :: Toml.AnyValue -> Either Toml.TomlBiMapError ConfigValue
+configValueOf (Toml.AnyValue value) = case value of
+   Toml.Integer whole   -> Right (ConfigInteger whole)
+   Toml.Double fraction -> Right (ConfigDouble fraction)
+   Toml.Bool truth      -> Right (ConfigBool truth)
+   _                    -> Left (Toml.ArbitraryError "a field of a resource is a number or a boolean")
+
+-- | A table that may be missing.
+optionalTable :: TomlCodec a -> Toml.Key -> TomlCodec (Maybe a)
+optionalTable codec key = optionalWhen (Toml.TableNotFound key) (Toml.table codec key)
+
+-- | A value that may be missing, which the codec reports with this error.
+--   'Toml.dioptional' takes any mistake inside the value for a missing one;
+--   this reports it.
+optionalWhen :: Toml.TomlDecodeError -> TomlCodec a -> TomlCodec (Maybe a)
+optionalWhen missing codec = Toml.Codec
+   { codecRead = \toml -> case Toml.codecRead codec toml of
+        Failure [found] | found == missing -> Success Nothing
+        result                             -> Just <$> result
+   , codecWrite = \case
+        Nothing    -> pure Nothing
+        Just value -> Just <$> Toml.codecWrite codec value
+   }

@@ -70,6 +70,7 @@ ModifierBody  ::= "SharedVariant" "(" FnIdent ")"
                 | "Label" "(" TypeIdent ")"
                 | "Parallel"
                 | "Singleton"
+                | "Permanent"
                 | "Copyable" [ "(" FnIdent ")" ]
                 | "Pod"
                 | "Drop" "(" FnIdent ")"
@@ -142,18 +143,17 @@ ExternType    ::= { Modifier } "extern" "type" TypeIdent { GenericIdent } ";"
    6. Системи (System.hs)
    --------------------------------------------------------------------- *)
 
-(* Оголошення; модифікатори дозволені лише тут. *)
+(* Оголошення; модифікатори дозволені лише тут. Після "with" ідуть
+   ресурси: *R записує ресурс, R лише читає його. *)
 SystemDef     ::= { Modifier } "system" TypeIdent { QueriedEntity }
-                  "->" Type [ WithClause ] ";"
+                  [ Resources ] "->" Type ";"
 
 QueriedEntity ::= "#(" Type { "," Type } [ "," ] ")"
 
-WithClause    ::= "with" WithItem { "," WithItem }
+Resources     ::= "with" MarkedType { "," MarkedType } [ "," ]
 
-WithItem      ::= "event" ":" Type
-                | "res" ":" Type
-
-(* Реалізація системи: зіставлення компонентів сутностей зі шаблонами. *)
+(* Реалізація системи: зіставлення компонентів сутностей і ресурсів
+   зі шаблонами. *)
 SystemImpl    ::= "system" TypeIdent [ EntityPattern { "," EntityPattern } ]
                   [ "with" AtomPattern { AtomPattern } ] "=" Expr ";"
 
@@ -297,6 +297,7 @@ GenericIdent  ::= <lower-case-letter>
 
 Reserved      ::= "type" | "fn" | "let" | "in" | "if" | "then" | "else"
                 | "match" | "system" | "with" | "extern" | "event" | "res"
+                | "module" | "exports" | "use"
 
 (* Пробіли та коментарі між лексемами. *)
 Whitespace    ::= { <space> | <newline> | LineComment }

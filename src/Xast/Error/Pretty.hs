@@ -12,7 +12,7 @@ import Data.Aeson (encode, object, (.=))
 import Data.IORef (IORef, modifyIORef', newIORef, readIORef)
 
 import Data.List (intercalate)
-import Data.Text (Text, unpack)
+import Data.Text (Text, pack, unpack)
 import Data.Void (Void)
 
 import Error.Diagnose
@@ -57,7 +57,7 @@ instance ToDiagnostic XastError where
    toDiagnostic (XastStdNotFound directories) =
       messageOnly
          ("Std not found, looked in: " <> intercalate ", " directories)
-         [ Hint "Install it with scripts/install.sh, or pass --std DIR / set XAST_STD" ]
+         [ Hint "Install it with scripts/install-linux.sh or scripts\\install-windows.bat, or pass --std DIR / set XAST_STD" ]
 
    toDiagnostic (XastCompilerNotFound compiler) =
       messageOnly
@@ -84,6 +84,72 @@ instance ToDiagnostic XastError where
 
    toDiagnostic (XastTomlDecodeError file e) =
       messageOnly (show (yellow (file <> ": ")) <> unpack (prettyTomlDecodeError e)) []
+
+   toDiagnostic (XastAppError details) = toDiagnostic details
+
+   toDiagnostic XastFlecsNotFound =
+      messageOnly "A program with [app] is linked with Flecs, but its directory is not known"
+         [ Hint "Pass --flecs DIR or set XAST_FLECS to the directory with flecs.h and flecs.c" ]
+
+   toDiagnostic (XastFlecsSourceNotFound directory) =
+      messageOnly ("No flecs.c in " <> directory)
+         [ Hint "The program is linked with Flecs, which is built once from flecs.c next to flecs.h" ]
+
+   toDiagnostic (XastLinkFailed compiler program) =
+      messageOnly ("`" <> compiler <> "` could not build " <> program <> " (see its output above)") []
+
+instance ToDiagnostic AppError where
+   toDiagnostic :: AppError -> Diagnostic Message
+   toDiagnostic = \case
+      AppUnknownSystem system ->
+         appMessage ("No system " <> quoted system <> " in the modules of the project") []
+
+      AppAmbiguousSystem system modules ->
+         appMessage ("System " <> quoted system <> " is declared in " <> moduleList modules)
+            (qualifiedHint system modules)
+
+      AppSystemNotScheduled system ->
+         appMessage ("System " <> quoted system <> " is in no pipeline, so it never runs")
+            [ Hint "Add it to the systems of a [[app.pipeline]]" ]
+
+      AppSystemScheduledTwice system ->
+         appMessage ("System " <> quoted system <> " is listed in [app] more than once") []
+
+      AppUnknownResource resource ->
+         appMessage ("No @Singleton type " <> quoted resource <> " with a value in the modules of the project")
+            [ Hint "A resource of [app.resources] is a @Singleton type; a @Permanent one has no value to give" ]
+
+      AppUnusedResource resource ->
+         appMessage ("Resource " <> quoted resource <> " is used by no system, so there is nothing to create")
+            [ Hint "A program has only the types its systems use; remove it from [app.resources] or use it in a system" ]
+
+      AppAmbiguousResource resource modules ->
+         appMessage ("Resource " <> quoted resource <> " is declared in " <> moduleList modules) []
+
+      AppMissingField resource field ->
+         appMessage ("Resource " <> quoted resource <> " has no value for its field " <> quoted field) []
+
+      AppUnknownField resource field ->
+         appMessage ("Resource " <> quoted resource <> " has no field " <> quoted field) []
+
+      AppFieldValue resource field expected ->
+         appMessage ("Field " <> quoted field <> " of resource " <> quoted resource <> " must be " <> expected) []
+
+-- | An error of the [app] table, which has no position in the source.
+appMessage :: String -> [Note Message] -> Diagnostic Message
+appMessage message = messageOnly ("[app]: " <> message)
+
+quoted :: Text -> String
+quoted text = "`" <> unpack text <> "`"
+
+moduleList :: [Module] -> String
+moduleList modules = intercalate ", " (map show modules)
+
+-- | Suggests a name with its module, e.g. @Main.Move@.
+qualifiedHint :: Text -> [Module] -> [Note Message]
+qualifiedHint name = \case
+   module' : _ -> [ Hint ("Name it with its module, e.g. " <> quoted (pack (show module' <> ".") <> name)) ]
+   []          -> []
 
 instance ToDiagnostic (ParseErrorBundle Text Void) where
    toDiagnostic :: ParseErrorBundle Text Void -> Diagnostic Message
@@ -494,7 +560,7 @@ instance ToDiagnostic SystemError where
       modifierReport loc
          ("Singleton `" <> typename componentType <> "` cannot be a component of an entity")
          "A singleton is the one resource of a world"
-         (Just ("Take it as a resource after `|`: `| " <> typename componentType <> "` to read it, `| *" <> typename componentType <> "` to write it"))
+         (Just ("Take it as a resource after `with`: `with " <> typename componentType <> "` to read it, `with *" <> typename componentType <> "` to write it"))
 
    toDiagnostic (SEUnmarkedZeroSized loc componentType) =
       modifierReport loc

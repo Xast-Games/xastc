@@ -79,8 +79,8 @@ systemTests = TestList
    , TestLabel "a system of singletons runs its body once, without a loop" $ TestCase $ do
       source <- sourceOf
          [ "@Singleton @Pod type Gravity = Gravity { g : Int };"
-         , "system Count | *Gravity -> Gravity;"
-         , "system Count | gravity = gravity { g = gravity.g + 1 };"
+         , "system Count with *Gravity -> Gravity;"
+         , "system Count with gravity = gravity { g = gravity.g + 1 };"
          ]
       assertBool "the singleton is not taken" ("T_Gravity* _b0 = ecs_field(it, T_Gravity, 0);" `T.isInfixOf` source)
       assertBool "a loop over the entities" (not ("for (" `T.isInfixOf` source))
@@ -139,8 +139,8 @@ registrationTests = TestList
       source <- generatedFile "xast_register.h"
          [ "@Pod type Pos = Pos { x : Int };"
          , "@Singleton @Permanent type Out = Out;"
-         , "system Print #(Pos) | *Out -> (Pos, Out);"
-         , "system Print pos | out = (pos, out);"
+         , "system Print #(Pos) with *Out -> (Pos, Out);"
+         , "system Print pos with out = (pos, out);"
          ]
       assertBool "Out in the registration" (not ("T_Out" `T.isInfixOf` source))
       assertBool "Pos is not a term" (".query.terms = { { .id = ecs_id(T_Pos) } }" `T.isInfixOf` T.unwords (T.words source))
@@ -175,8 +175,8 @@ printingDeclarations =
    , "type Counter = Counter { n : Int };"
    , "@Intrinsic"
    , "extern fn printInt (*Console, Int) -> *Console;"
-   , "system Print | *Console, Counter -> Console;"
-   , "system Print | console counter = printInt console counter.n;"
+   , "system Print with *Console, Counter -> Console;"
+   , "system Print with console counter = printInt console counter.n;"
    ]
 
 assertHas :: Text -> Text -> Assertion
@@ -190,8 +190,8 @@ registeredDeclarations =
    , "@Tag type Enemy = Enemy;"
    , "@Singleton type Console = Console;"
    , "@Singleton @Pod type Gravity = Gravity { g : Int };"
-   , "system Fall #(Pos, Enemy) | *Console, Gravity -> (Pos, Console);"
-   , "system Fall pos enemy | console gravity = (Pos { x = pos.x + gravity.g }, console);"
+   , "system Fall #(Pos, Enemy) with *Console, Gravity -> (Pos, Console);"
+   , "system Fall pos enemy with console gravity = (Pos { x = pos.x + gravity.g }, console);"
    ]
 
 assertRegistrationHas :: Text -> Assertion

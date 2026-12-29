@@ -1416,7 +1416,7 @@ systemTests = TestLabel "Systems" $ TestList
 
    , TestCase $
       assertParsesIgnoringLocations withTestLocationSystem system
-         "system Move | Time -> ();"
+         "system Move with Time -> ();"
          (SysDef $
             SystemDef
                   testLocation
@@ -1428,7 +1428,7 @@ systemTests = TestLabel "Systems" $ TestList
 
    , TestCase $
       assertParsesIgnoringLocations withTestLocationSystem system
-         "system Move #(Position) | *Console, Gravity -> ();"
+         "system Move #(Position) with *Console, Gravity -> ();"
          (SysDef $
             SystemDef
                   testLocation
@@ -1481,7 +1481,7 @@ systemTests = TestLabel "Systems" $ TestList
 
    , TestCase $
       assertParsesIgnoringLocations withTestLocationSystem system
-         "system Move | dt = dt;"
+         "system Move with dt = dt;"
          (SysImpl $
             SystemImpl
                   testLocation

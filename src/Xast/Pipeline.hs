@@ -2,6 +2,7 @@
 module Xast.Pipeline where
 
 import qualified Data.Map as M
+import qualified Data.Text as T
 import qualified Data.Text.Lazy as TL
 
 import Control.Applicative ((<|>))
@@ -10,27 +11,30 @@ import Control.Monad (forM_, unless, when)
 import Control.Monad.Except
 import Control.Monad.IO.Class (MonadIO (liftIO))
 
-import Data.Maybe (fromMaybe, maybeToList)
+import Data.Maybe (fromMaybe, isJust, maybeToList)
 
-import System.Directory (createDirectoryIfMissing, makeAbsolute)
+import System.Directory (createDirectoryIfMissing, doesFileExist, getModificationTime, makeAbsolute)
 import System.Environment (lookupEnv)
 import System.Exit (ExitCode (..))
 import System.FilePath ((</>), takeDirectory)
+import System.Info (os)
 import System.IO
 import System.Process
 
 import Text.Pretty.Simple (pShowNoColor)
 
+import Xast.App (App, AppScope (..), declaredSingletonTypes, declaredSystems, resolveApp)
 import Xast.AST
-import Xast.Codegen.C.Pass (codegen)
+import Xast.Codegen.C.Pass (codegen, mainFilename)
 import Xast.Codegen.C.Pretty (debugPrograms, prettyProgram)
 import Xast.Codegen.C.Types (CProgram (..))
 import Xast.Error.Pretty (Messages (..), MessageFormat (..), Status (..), ToDiagnostic (toDiagnostic), emit, finish, newMessages, printWarnings)
 import Xast.Error.Types (XastError (..))
 import Xast.Lowerer.EraseZero (eraseZeroSized, eraseIntrinsic, EraseResult (..))
 import Xast.Lowerer.Pass (lowerPrograms)
-import Xast.Lowerer.Types (Kira (..))
-import Xast.Package (loadPackages, modulePackages, parsePackage, preludeImport)
+import Xast.Config (ProjectConfig (..), XastConfig (..))
+import Xast.Lowerer.Types (Kira (..), KirIntrinsicDef)
+import Xast.Package (Package (..), loadPackage, loadPackages, modulePackages, parsePackage, preludeImport)
 import Xast.SemAnalyzer.Pass (fullAnalysis)
 import Xast.SemAnalyzer.Types (AnalysisResult (..))
 import Xast.Utils.Compiler (Target (Target64))
@@ -73,15 +77,38 @@ runCheck options = report options.messageFormat "Check" $ \messages -> do
    return analysis.warningsCount
 
 -- | @xastc build@: writes the generated C and checks it with a C compiler.
+--   A project with @[app]@ is also linked into a program.
 runBuild :: BuildOptions -> IO ExitCode
 runBuild options = report options.project.messageFormat "Compilation" $ \messages -> do
    analysis <- analyzeProject messages options.project
-   let generated = generate analysis
-   let outputDirectory = fromMaybe (options.project.directory </> "build") options.outputDirectory
+   project <- loadPackage options.project.directory
+   generated <- liftEither (generateProject project analysis)
+   let outputDirectory = buildDirectory options
    liftIO $ writePrograms outputDirectory generated.programs
-   forM_ options.compiler $ \compiler ->
+   forM_ options.compiler $ \compiler -> do
       checkGeneratedCode compiler options.flecsDirectory outputDirectory generated.programs
+      when (isJust project.config.appConfig) $
+         linkProgram compiler options.flecsDirectory outputDirectory (programName project)
    return analysis.warningsCount
+
+-- | @xastc run@: builds the program of @[app]@ and runs it.
+runRun :: BuildOptions -> IO ExitCode
+runRun options = runBuild options >>= \case
+   ExitSuccess -> runExceptT (loadPackage options.project.directory) >>= \case
+      Right project -> do
+         program <- makeAbsolute (buildDirectory options </> programName project)
+         hFlush stdout
+         rawSystem program []
+      Left _ -> pure (ExitFailure 1)
+   failure -> pure failure
+
+-- | @-o@, otherwise @<project>/build@.
+buildDirectory :: BuildOptions -> FilePath
+buildDirectory options = fromMaybe (options.project.directory </> "build") options.outputDirectory
+
+-- | The program is named after the project, e.g. @build/hello@.
+programName :: Package -> FilePath
+programName project = T.unpack project.config.projectConfig.name
 
 -- | @xastc dump@: prints one stage of the compiler.
 runDump :: DumpOptions -> IO ExitCode
@@ -142,12 +169,50 @@ data Generated = Generated
    , programs :: [CProgram]
    }
 
+-- | The program as the backend gets it: lowered, without zero-sized values.
+data Lowered = Lowered
+   { erased     :: EraseResult
+   , intrinsics :: [KirIntrinsicDef]
+   }
+
+lowered :: AnalysisResult -> Lowered
+lowered analysis =
+   let (lowerings, typeDefs, intrinsicDefs) = lowerPrograms analysis
+   in Lowered
+      { erased     = eraseZeroSized lowerings typeDefs
+      , intrinsics = map (eraseIntrinsic typeDefs) intrinsicDefs
+      }
+
+-- | The code of a library, without @main@.
 generate :: AnalysisResult -> Generated
-generate analysis =
-   let (lowered, typeDefs, intrinsicDefs) = lowerPrograms analysis
-       erased = eraseZeroSized lowered typeDefs
-       intrinsics = map (eraseIntrinsic typeDefs) intrinsicDefs
-       programs = codegen erased.programs erased.types erased.ecsTags erased.singletons intrinsics
+generate analysis = generateFrom (lowered analysis) Nothing
+
+-- | The code of the project, with @main@ when it has @[app]@.
+generateProject :: Package -> AnalysisResult -> Either [XastError] Generated
+generateProject project analysis =
+   let program = lowered analysis
+   in case project.config.appConfig of
+      Nothing     -> Right (generateFrom program Nothing)
+      Just config -> case resolveApp (appScope project analysis program) config of
+         Left errors -> Left (map XastAppError errors)
+         Right app   -> Right (generateFrom program (Just app))
+
+-- | What @[app]@ may name: the systems and the singletons of the project's modules.
+appScope :: Package -> AnalysisResult -> Lowered -> AppScope
+appScope project analysis program =
+   let modules = project.config.projectConfig.modules
+   in AppScope
+      { systems    = declaredSystems modules analysis.progs
+      , modules    = modules
+      , typeDefs   = program.erased.types
+      , singletons = program.erased.singletons
+      , declaredSingletons = declaredSingletonTypes modules analysis.progs
+      }
+
+generateFrom :: Lowered -> Maybe App -> Generated
+generateFrom program app =
+   let erased = program.erased
+       programs = codegen erased.programs erased.types erased.ecsTags erased.singletons program.intrinsics app
    in Generated { kira = erased.programs, programs = programs }
 
 -- | Every module outside Std implicitly imports Std.Prelude.
@@ -189,6 +254,58 @@ checkGeneratedCode compiler flecsOption outputDirectory programs = do
          liftIO $ putStr out >> hPutStr stderr err
          unless (exitCode == ExitSuccess) $
             throwError [XastGeneratedCodeRejected compiler outputDirectory]
+
+-- | Links @main.c@ with Flecs into the program. Flecs is compiled once into
+--   @flecs.o@ of the output directory, and again only when @flecs.c@ is newer.
+linkProgram
+   :: String          -- ^ the C compiler
+   -> Maybe FilePath  -- ^ @--flecs@
+   -> FilePath        -- ^ the output directory
+   -> FilePath        -- ^ the program's name
+   -> ExceptT [XastError] IO ()
+linkProgram compiler flecsOption outputDirectory name = do
+   flecsDirectory <- liftIO (findFlecs flecsOption) >>= maybe (throwError [XastFlecsNotFound]) pure
+   let flecsSource = flecsDirectory </> "flecs.c"
+   sourceExists <- liftIO (doesFileExist flecsSource)
+   unless sourceExists $
+      throwError [XastFlecsSourceNotFound flecsDirectory]
+   let flecsObject = outputDirectory </> "flecs.o"
+   stale <- liftIO (isOlderThan flecsObject flecsSource)
+   when stale $
+      runCompiler compiler ["-c", "-O2", flecsSource, "-o", flecsObject] flecsObject
+   let program = outputDirectory </> name
+   let sources = [outputDirectory </> mainFilename, flecsObject]
+   let includes = ["-I" <> outputDirectory, "-I" <> flecsDirectory]
+   runCompiler compiler (["-O2"] ++ includes ++ sources ++ ["-o", program] ++ systemLibraries) program
+
+-- | Whether a file is missing or older than the file it is made from.
+isOlderThan :: FilePath -> FilePath -> IO Bool
+isOlderThan made source = do
+   exists <- doesFileExist made
+   if not exists
+      then pure True
+      else (<) <$> getModificationTime made <*> getModificationTime source
+
+-- | The libraries Flecs needs on this system.
+systemLibraries :: [String]
+systemLibraries = case os of
+   "mingw32" -> ["-lws2_32", "-ldbghelp"]
+   _         -> ["-lm", "-lpthread"]
+
+-- | Runs the C compiler, printing what it prints; fails when it fails.
+runCompiler
+   :: String
+   -> [String]  -- ^ the arguments
+   -> FilePath  -- ^ what it makes, for the error
+   -> ExceptT [XastError] IO ()
+runCompiler compiler arguments made = do
+   result <- liftIO $ try (readProcessWithExitCode compiler arguments "")
+   case result of
+      Left (_ :: IOException) -> throwError [XastCompilerNotFound compiler]
+      Right (exitCode, out, err) -> do
+         liftIO $ putStr out >> hPutStr stderr err
+         unless (exitCode == ExitSuccess) $
+            throwError [XastLinkFailed compiler made]
 
 -- | E.g. @#include "src/Main.h"@.
 includeLine :: CProgram -> String

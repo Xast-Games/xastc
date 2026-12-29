@@ -10,6 +10,8 @@ import Data.Text (Text)
 
 import Prettyprinter
 
+import System.FilePath (takeExtension)
+
 import Xast.Codegen.C.Pass (typeDefsFilename)
 import Xast.Codegen.C.Types
 import Xast.Lowerer.Types (KirName(..))
@@ -23,9 +25,11 @@ debugPrograms programs = intercalate "\n\n" $
           code = show $ prettyProgram program
       in path ++ ":\n" ++ code
 
-header :: Doc ann
-header = 
-   "#pragma once" <> hardline <>
+-- | The includes every file starts with; a header is included only once.
+header :: FilePath -> Doc ann
+header path =
+   let once = if takeExtension path == ".h" then "#pragma once" <> hardline else mempty
+   in once <>
    "#include <stdint.h>" <> hardline <>
    "#include <stdio.h>" <> hardline <>
    "#include <flecs.h>" <> hardline
@@ -45,7 +49,7 @@ prettyProgram program =
          else
             mempty
        moduleHeaders = foldMap prettyInclude program.includes
-   in header 
+   in header program.path
    <> typeHeader
    <> moduleHeaders
    <> foldMap prettyDecl program.declarations
@@ -64,6 +68,7 @@ prettyEcsDeclaration declaration =
    let macro = case declaration.kind of
          EcsComponentId -> "ECS_COMPONENT_DECLARE"
          EcsTagId       -> "ECS_TAG_DECLARE"
+         EcsSystemId    -> "ECS_SYSTEM_DECLARE"
    in macro <> "(" <> pretty declaration.name.text <> ");"
 
 prettyTaggedUnionDef :: CTaggedUnionDefinition -> Doc ann
@@ -165,7 +170,15 @@ prettyStmt = \case
          , indent 4 (vsep (map prettyStmt else'))
          , "}"
          ]
-   CWhile _ _ -> undefined
+   CWhile condition body ->
+      let statements = case body of
+            CBlock inner -> inner
+            other        -> [other]
+      in "while" <+> enclose "(" ")" (prettyExpr condition) <+> vsep
+         [ "{"
+         , indent 4 (vsep (map prettyStmt statements))
+         , "}"
+         ]
 
    CFor counter count loopBody ->
       let loopHeader = prettyType CInt <+> pretty counter <+> "= 0;"

@@ -1,0 +1,29 @@
+module Main exports *
+
+use Std.Console { Console, printInt }
+
+--| Counts by its step every frame.
+@Singleton
+@Pod
+type Counter = Counter { 
+   n : Int, 
+   step : Int,
+};
+
+--| Runs once, before the first frame.
+system Greet with *Console -> Console;
+system Greet with console = 
+   printInt console 0;
+
+--| Runs every frame.
+system Count with *Console, *Counter -> (Console, Counter);
+system Count with console counter =
+   let counterUpdated = counter { n = counter.n + counter.step },
+   let consolePrinted = printInt console counter.n
+   in 
+      (consolePrinted, counterUpdated);
+
+--| Runs once, after the last frame.
+system Total with *Console, Counter -> Console;
+system Total with console counter = 
+   printInt console counter.n;

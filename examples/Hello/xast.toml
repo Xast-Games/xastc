@@ -1,0 +1,32 @@
+[project]
+name    = "hello"
+version = "0.1.0"
+author  = "Xast Platform"
+modules = ["Main"]
+
+[api]
+labels     = []
+components = []
+
+[app]
+
+[[app.pipeline]]
+name    = "setup"
+run     = "once"
+systems = ["Greet"]
+
+[[app.pipeline]]
+name    = "update"
+run     = "every-frame"
+systems = ["Count"]
+
+[[app.pipeline]]
+name    = "shutdown"
+run     = "at-exit"
+systems = ["Total"]
+
+[app.stop]
+frames = 3
+
+[app.resources]
+Counter = { n = 10, step = 5 }

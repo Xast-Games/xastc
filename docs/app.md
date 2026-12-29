@@ -1,6 +1,6 @@
 # Applications: pipelines, systems and the generated `main`
 
-**Status:** design. The loop over the entities of a table is implemented; the rest is not.
+**Status:** design. The loop over the entities of a table, the registration in Flecs and the first standalone program (section 8) are implemented; the rest is not.
 **See also:** [uniqueness-ecs.md](uniqueness-ecs.md), which defines resources and systems in the ownership model.
 
 Each item is marked:
@@ -75,7 +75,7 @@ A pipeline:
 The order of `systems`:
 
 - in a sequential pipeline it is the exact order;
-- in a parallel pipeline the compiler finds the systems that may run together, because it knows what each one reads and writes (`#(Pos, Velocity) -> Pos`, `| *Console`). The list gives the order between two systems that conflict. `after` orders two systems that do not conflict over data but must still run in an order, such as a print after the computation it shows.
+- in a parallel pipeline the compiler finds the systems that may run together, because it knows what each one reads and writes (`#(Pos, Velocity) -> Pos`, `with *Console`). The list gives the order between two systems that conflict. `after` orders two systems that do not conflict over data but must still run in an order, such as a print after the computation it shows.
 
 Parallelism is a proof of the compiler, never a promise of the author: a pipeline gets no `parallel = true` for a single system, and two conflicting systems are never run together. [decided] An explicit check that a set of systems runs in parallel, an error when they conflict, is the `@Parallel` check of [uniqueness-implementation.md](uniqueness-implementation.md), step 9. [proposed]
 
@@ -89,7 +89,7 @@ A type of zero size has no C type, so Flecs can hold it only as a tag. Its kind 
 |---|---|---|---|
 | `@Tag type Enemy = Enemy;` | `ECS_TAG` | adding it to an entity | a marker of entities |
 | `@Singleton type Quit = Quit;` | `ECS_TAG` with the `EcsSingleton` trait | `ecs_singleton_add` (`[app.resources]` or a system) | a resource `\| Quit`, one per world |
-| `@Singleton @Permanent type Console = Console;` | nothing | nobody: it always exists | a resource `\| *Console` that orders effects |
+| `@Singleton @Permanent type Console = Console;` | nothing | nobody: it always exists | a resource `with *Console` that orders effects |
 | `@Singleton type Time = Time { dt : Float };` | `ECS_COMPONENT` with the `EcsSingleton` trait | `ecs_singleton_set` | a resource with data |
 | a type with fields, no modifier | `ECS_COMPONENT` | `spawn` | a component of entities |
 
@@ -145,17 +145,32 @@ The first function is `printInt (*Console, Int) -> *Console`, an intrinsic of `S
 A system removes a resource through its result slot, so no type is passed as an argument. The slot of a `*R` may be `Option R`: `Some r` hands the resource back, and `None` removes it.
 
 ```
-system Cleanup | *Gravity -> Option Gravity;
+system Cleanup with *Gravity -> Option Gravity;
 system Cleanup gravity = if gravity.g == 0 then None else Some gravity;
 ```
 
-- The type is already written in the signature (`| *Gravity`), so there is no `removeSingleton` and no syntax for a type argument.
-- A read resource (`| Gravity`) has no slot, so a system that only reads it cannot remove it.
+- The type is already written in the signature (`with *Gravity`), so there is no `removeSingleton` and no syntax for a type argument.
+- A read resource (`with Gravity`) has no slot, so a system that only reads it cannot remove it.
 - The removal takes effect after the system, as every change of the world inside a Flecs system does.
 - A system whose resource does not exist does not run: Flecs matches no singleton for its term.
 
 A `@Permanent` resource (section 3) is never removed: an `Option` slot for it is an error.
 
-## 8. The first standalone program [proposed]
+## 8. The first standalone program [implemented]
 
 Without the scheduler of the host, the generated `main` runs the systems in the order of `[app]`, all of them sequentially. It is linked with `flecs.c`, whose object file is kept in `build/` because it takes long to compile. A test builds an example with `frames = N`, runs it and compares its output.
+
+What `xastc build` does for a project with `[app]`:
+
+- `xast_register` registers the systems in the order of `[app]`. Only a system of an `"every-frame"` pipeline gets the phase of every frame; the others get no phase, and `main` runs them itself with `ecs_run`.
+- `main.c` creates the world, calls `xast_register`, creates the resources of `[app.resources]`, runs the `"once"` pipelines, then the frames, then the `"at-exit"` pipelines, and destroys the world. Each frame writes the buffer of `stdout` out.
+- With `stop.frames` the loop runs that many frames; without it, until the world is asked to quit.
+- The program is `build/NAME`, after `name` of `[project]`. `--flecs DIR` (or `XAST_FLECS`) must hold `flecs.c` next to `flecs.h`; `flecs.o` is compiled again only when `flecs.c` is newer.
+- `xastc run` builds the program and runs it.
+
+`[app]` is checked against the program:
+
+- every system of the project's modules is in exactly one pipeline, and every listed system exists. A system is named alone, `Count`, or with its module, `Main.Count`, when two modules declare one;
+- a resource is a `@Singleton` type of the project with a value, not a `@Permanent` one. Every field is given, as an integer, a number or `true`/`false` by its type; a type without data takes `{}`.
+
+Not supported yet: `{ fixed = N }`, `after`, `schedule`, `thread`, `workers`, `stop.when` and `{ name, after }` entries. `examples/Hello` is the first such program.

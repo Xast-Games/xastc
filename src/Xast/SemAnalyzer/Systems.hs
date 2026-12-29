@@ -63,7 +63,7 @@ data ResultSlot
       , group  :: QueriedEntity
       }
    | ResourceSlot
-      { position :: Int   -- ^ among the resources after @|@, counted from 0
+      { position :: Int   -- ^ among the resources after @with@, counted from 0
       , resource :: Type  -- ^ a @*@ resource
       }
    deriving (Eq, Show)

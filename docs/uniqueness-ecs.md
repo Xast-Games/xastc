@@ -6,7 +6,7 @@ How resources such as the console, and systems, fit the ownership model. Section
 
 **Problem.** Systems should not return heterogeneous effect lists such as `((compA, compB), List Effect)`.
 
-**Solution.** Resources are non-copyable values, passed explicitly and written through the result. In a system, each `#( … )` is a query group (one entity), and resources follow after `|`:
+**Solution.** Resources are non-copyable values, passed explicitly and written through the result. In a system, each `#( … )` is a query group (one entity), and resources follow after `with`:
 
 ```haskell
 @Singleton extern type CommandBuffer;
@@ -15,7 +15,7 @@ How resources such as the console, and systems, fit the ownership model. Section
 fn spawn   (Components, *CommandBuffer) -> *CommandBuffer;
 fn pending (CommandBuffer) -> Int;                        -- a read
 
-system Move #(Pos, Vel), #(Camera) | *Console, Gravity -> (
+system Move #(Pos, Vel), #(Camera) with *Console, Gravity -> (
     Pos,          -- group 1: Pos is written, Vel is read
     (),           -- group 2: Camera is only read
     Console       -- the new value of the resource
@@ -25,7 +25,7 @@ system Move #(Pos, Vel), #(Camera) | *Console, Gravity -> (
 - **Components** carry no `*`: a component is written if it is in the result and read otherwise.
 - **A written component is an implicit `*T` parameter**, and its slot in the result is the hand-back (2.3). If the slot is one of the forms of 2.3 (the component itself, a record update of it, a refill), the system is compiled in place, as a write through the pointer to the component. Any other value in the slot, such as a fresh `Pos 0 0`, is assigned to the slot. That is not an error, as it would be for `-> *T` in a function: the storage belongs to the ECS and nobody holds another name for it, so replacing the value creates no second name. The mode changes the cost, never the meaning.
 - **The result** is a tuple: one slot per query group, in order, then one slot per `*R`. A slot holds the components its group writes (a tuple if several), or `()` for none. A slot carries no `*`, as a component does not: it is always a write to the storage of the ECS. Each slot may have a `--` comment. A tuple of one slot is the slot itself, so a system with one group and no `*R` keeps the current form: `system Move #(Pos, Velocity) -> Pos;`.
-- **Resources** after `|` keep `*`: `*R` is a write and a bare `R` a read. A resource type must be `@Singleton`; otherwise it is a compile error.
+- **Resources** after `with` keep `*`: `*R` is a write and a bare `R` a read. A resource type must be `@Singleton`; otherwise it is a compile error.
 - **A written resource is like a written component.** Its slot is the new value of the resource: one of the forms of 2.3 is compiled in place, and any other value, such as a fresh `Gravity 9.8`, is assigned. The storage belongs to the ECS, so replacing the value creates no second name. [decided]
 - The slot of `*R` **must hold a value**. If the body consumes the resource (`finish builder`), that step is fine, but the result then asks for a value that is gone: the use-after-move error of P6, at the result.
 - A system may create its own local non-copyable values and consume them (a `*File` opened and closed within one run).

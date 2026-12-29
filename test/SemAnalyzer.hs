@@ -1015,18 +1015,18 @@ ecsTypes =
 systemSignatureTests :: Test
 systemSignatureTests = TestList
    [ named "written component, tag and written resource" $ assertAnalyzes $ inModule $ ecsTypes ++
-      [ "system Move #(Pos, Vel, Enemy) | *Console -> (Pos, Console);"
-      , "system Move pos vel enemy | console = (pos, console);"
+      [ "system Move #(Pos, Vel, Enemy) with *Console -> (Pos, Console);"
+      , "system Move pos vel enemy with console = (pos, console);"
       ]
 
    , named "read resource has no slot" $ assertAnalyzes $ inModule $ ecsTypes ++
-      [ "system Fall #(Pos) | Gravity -> Pos;"
-      , "system Fall pos | gravity = pos;"
+      [ "system Fall #(Pos) with Gravity -> Pos;"
+      , "system Fall pos with gravity = pos;"
       ]
 
    , named "slot per group, then per written resource" $ assertAnalyzes $ inModule $ ecsTypes ++
-      [ "system Move #(Pos, Vel) #(Vel) | *Console, Gravity -> ((Vel, Pos), (), Console);"
-      , "system Move pos vel, other | console gravity = ((vel, pos), (), console);"
+      [ "system Move #(Pos, Vel) #(Vel) with *Console, Gravity -> ((Vel, Pos), (), Console);"
+      , "system Move pos vel, other with console gravity = ((vel, pos), (), console);"
       ]
 
    , named "singleton queried as a component" $ assertRejected isSingletonInQuery $ inModule $ ecsTypes ++
@@ -1036,13 +1036,13 @@ systemSignatureTests = TestList
       [ "system Move #(Marker) -> ();" ]
 
    , named "resource that is not a singleton" $ assertRejected isResourceNotSingleton $ inModule $ ecsTypes ++
-      [ "system Move | Pos -> ();" ]
+      [ "system Move with Pos -> ();" ]
 
    , named "tag as a resource" $ assertRejected isResourceNotSingleton $ inModule $ ecsTypes ++
-      [ "system Move | Enemy -> ();" ]
+      [ "system Move with Enemy -> ();" ]
 
    , named "written resource without its slot" $ assertRejected isResultSlotCount $ inModule $ ecsTypes ++
-      [ "system Move #(Pos) | *Console -> Pos;" ]
+      [ "system Move #(Pos) with *Console -> Pos;" ]
 
    , named "slot of a component the group does not query" $ assertRejected isNotInGroup $ inModule $ ecsTypes ++
       [ "system Move #(Pos) -> Vel;" ]
@@ -1054,14 +1054,14 @@ systemSignatureTests = TestList
       [ "system Move #(Pos, Enemy) -> (Pos, Enemy);" ]
 
    , named "slot of a written resource with another type" $ assertRejected isInvalidResourceSlot $ inModule $ ecsTypes ++
-      [ "system Move #(Pos) | *Console -> ((), Pos);" ]
+      [ "system Move #(Pos) with *Console -> ((), Pos);" ]
 
    , named "a system prints through the console of another module" $ assertAnalyzes
       [ consoleModule
       , moduleSource
          [ "module B exports *", "use A *"
-         , "system Print | *Console -> Console;"
-         , "system Print | console = printInt console 1;"
+         , "system Print with *Console -> Console;"
+         , "system Print with console = printInt console 1;"
          ]
       ]
 
@@ -1069,8 +1069,8 @@ systemSignatureTests = TestList
       [ consoleModule
       , moduleSource
          [ "module B exports *", "use A *"
-         , "system Forge | *Console -> Console;"
-         , "system Forge | console = Console;"
+         , "system Forge with *Console -> Console;"
+         , "system Forge with console = Console;"
          ]
       ]
    ]

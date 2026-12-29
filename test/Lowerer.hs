@@ -408,29 +408,29 @@ systemTests = TestList
       assertEqual "tuple reads" 0 (length (filter isField system.body.instructs))
 
    , named "a system of resources only" $ do
-      system <- lowerSystem ["system Count | *Gravity -> Gravity;", "system Count | gravity = Gravity 1;"] "T_Count"
+      system <- lowerSystem ["system Count with *Gravity -> Gravity;", "system Count with gravity = Gravity 1;"] "T_Count"
       assertEqual "sources" ["singleton"] (map (sourceName . (.bindSrc)) system.bindings)
       assertEqual "written bindings" [0] (writtenBindings system)
 
    , named "a permanent resource has no binding" $ do
       system <- lowerSystem
          [ "@Singleton @Permanent type Out = Out;"
-         , "system Print #(Pos) | *Out, Gravity -> (Pos, Out);"
-         , "system Print pos | out gravity = (pos, out);"
+         , "system Print #(Pos) with *Out, Gravity -> (Pos, Out);"
+         , "system Print pos with out gravity = (pos, out);"
          ] "T_Print"
       assertEqual "sources" ["entity", "singleton"] (map (sourceName . (.bindSrc)) system.bindings)
       assertEqual "written bindings" [0] (writtenBindings system)
 
    , named "a system that writes nothing" $ do
-      system <- lowerSystem ["system Look #(Pos) | Gravity -> ();", "system Look pos | gravity = ();"] "T_Look"
+      system <- lowerSystem ["system Look #(Pos) with Gravity -> ();", "system Look pos with gravity = ();"] "T_Look"
       assertEqual "written bindings" [] (writtenBindings system)
    ]
 
 -- | Two written components, a written resource and a read one.
 fallSystem :: [Text]
 fallSystem =
-   [ "system Fall #(Pos, Vel) | *Console, Gravity -> ((Vel, Pos), Console);"
-   , "system Fall pos vel | console gravity = ((vel, pos), console);"
+   [ "system Fall #(Pos, Vel) with *Console, Gravity -> ((Vel, Pos), Console);"
+   , "system Fall pos vel with console gravity = ((vel, pos), console);"
    ]
 
 lowerSystem :: [Text] -> Text -> IO KirSystem

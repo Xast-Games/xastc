@@ -15,13 +15,16 @@ import Control.Monad.Identity (Identity(runIdentity))
 import Control.Monad.Reader (MonadReader(ask), asks)
 
 import Data.Graph (stronglyConnComp, flattenSCCs)
+import Data.List (find)
 import Data.Maybe (fromMaybe, isJust, mapMaybe, maybeToList, listToMaybe)
 import Data.Text (Text)
 
+import Xast.App (App (..), AppField (..), AppPipeline (..), AppResource (..), AppValue (..))
 import Xast.AST
 import Xast.Codegen.C.Intrinsics (IntrinsicBody, IntrinsicSite (..), intrinsicBodies)
 import Xast.Codegen.C.Monad (CCodegen, runCodegen, CCodegenEnv (..))
 import Xast.Codegen.C.Types
+import Xast.Config (PipelineRun (..))
 import Xast.Lowerer.Types
 import Xast.Utils.Generic (todo__, unreachableWith, (|>))
 
@@ -31,15 +34,17 @@ codegen
    -> [EcsTag]
    -> [KirName]  -- ^ the singletons
    -> [KirIntrinsicDef]
+   -> Maybe App  -- ^ a standalone program, which gets @main@
    -> [CProgram]
-codegen kira typeDefs ecsTags singletons intrinsicDefs = 
+codegen kira typeDefs ecsTags singletons intrinsicDefs app = 
    let env = CCodegenEnv typeDefs ecsTags singletons intrinsicDefs
        definedIn = functionModules kira
        generated = do
          types        <- codegenTypeDefs
          programs     <- forM kira (codegenOne definedIn)
-         registration <- codegenRegistration kira
-         return (types : programs ++ [registration])
+         registration <- codegenRegistration kira app
+         let mainPrograms = maybeToList (fmap codegenMain app)
+         return (types : programs ++ [registration] ++ mainPrograms)
    in runIdentity (runCodegen generated env)
 
 typeDefsFilename :: FilePath
@@ -71,11 +76,13 @@ registrationFilename :: FilePath
 registrationFilename = "xast_register.h"
 
 -- | Defines the ids of the ECS types, marks the singletons and registers every
---   system, in the order of its module. The host or the generated @main@ calls it.
-codegenRegistration :: [Kira] -> CCodegen CProgram
-codegenRegistration kira = do
+--   system, in the order of @[app]@ or of its module. The host or the generated
+--   @main@ calls it.
+codegenRegistration :: [Kira] -> Maybe App -> CCodegen CProgram
+codegenRegistration kira app = do
    env <- ask
    let systems = concatMap (.systems) kira
+       scheduled = scheduledSystems systems app
        tags = env.ecsTags
        termComponents =
          [ binding.component
@@ -88,11 +95,12 @@ codegenRegistration kira = do
        declarations =
          map (CEcsDeclare . EcsDeclaration EcsComponentId) components
             ++ map (CEcsDeclare . EcsDeclaration EcsTagId) tags
+            ++ map (CEcsDeclare . EcsDeclaration EcsSystemId . (.system.name)) scheduled
        body =
          map (defineEcsId "ECS_COMPONENT_DEFINE") components
             ++ map (defineEcsId "ECS_TAG_DEFINE") tags
             ++ map (markSingleton tags) env.singletons
-            ++ map registerSystem systems
+            ++ map registerSystem scheduled
        register = CFunction
          { linkage = CExternal
          , ty      = CVoid
@@ -117,14 +125,47 @@ markSingleton tags name =
    let ecsIdOf = if name `elem` tags then CVar name.text else ecsComponentId name
    in CExprStmt (callNamed "ecs_add_id" [worldVar, ecsIdOf, CVar "EcsSingleton"])
 
--- | Registers a system in the phase of every frame, with one term per binding.
-registerSystem :: KirSystem -> CStmt
-registerSystem system =
-   let systemName = cFunctionName system.name
+-- | A system and whether the world runs it every frame. Otherwise @main@
+--   runs it itself, once at the start or at the exit, or nothing does.
+data ScheduledSystem = ScheduledSystem
+   { system     :: KirSystem
+   , everyFrame :: Bool
+   }
+
+-- | The systems in the order they are registered. Without @[app]@ every system
+--   runs every frame, in the order of its module; with it, the systems it lists
+--   come first, in its order.
+scheduledSystems :: [KirSystem] -> Maybe App -> [ScheduledSystem]
+scheduledSystems systems = \case
+   Nothing  -> L.forEach systems (\system -> ScheduledSystem { system = system, everyFrame = True })
+   Just app ->
+      let listed =
+            [ (name, pipeline.run == RunEveryFrame)
+            | pipeline <- app.pipelines
+            , name <- pipeline.systems
+            ]
+          inApp = L.forMaybe listed (scheduledNamed systems)
+          unlisted = systems
+            |> filter (\system -> system.name `notElem` map fst listed)
+            |> map (\system -> ScheduledSystem { system = system, everyFrame = False })
+      in inApp ++ unlisted
+
+scheduledNamed :: [KirSystem] -> (KirName, Bool) -> Maybe ScheduledSystem
+scheduledNamed systems (name, everyFrame) =
+   let found = find (\system -> system.name == name) systems
+   in fmap (\system -> ScheduledSystem { system = system, everyFrame = everyFrame }) found
+
+-- | Registers a system, in the phase of every frame if it runs every frame,
+--   with one term per binding, and keeps its id in @ecs_id(Main_Move)@.
+registerSystem :: ScheduledSystem -> CStmt
+registerSystem scheduled =
+   let system = scheduled.system
+       systemName = cFunctionName system.name
        everyFrame = callNamed "ecs_ids" [callNamed "ecs_dependson" [CVar "EcsOnUpdate"]]
+       phase = [ ("add", everyFrame) | scheduled.everyFrame ]
        entityDescription = CCompound
          { compoundType = Just (CStruct "ecs_entity_desc_t")
-         , initializers = [("name", CStringLit systemName), ("add", everyFrame)]
+         , initializers = ("name", CStringLit systemName) : phase
          }
        entity = callNamed "ecs_entity_init" [worldVar, CUnary AddrOf entityDescription]
        terms = L.forEach system.bindings $ \binding ->
@@ -134,7 +175,85 @@ registerSystem system =
          { compoundType = Just (CStruct "ecs_system_desc_t")
          , initializers = [("entity", entity)] ++ termInitializers ++ [("callback", CVar systemName)]
          }
-   in CExprStmt (callNamed "ecs_system_init" [worldVar, CUnary AddrOf systemDescription])
+       registered = callNamed "ecs_system_init" [worldVar, CUnary AddrOf systemDescription]
+   in CExprStmt (CAssign (ecsComponentId system.name) registered)
+
+-- #### The generated main ####
+
+mainFilename :: FilePath
+mainFilename = "main.c"
+
+-- | @int main()@ of a standalone program: creates the world and the resources,
+--   runs the pipelines of @[app]@ and destroys the world.
+codegenMain :: App -> CProgram
+codegenMain app =
+   let worldType = CPointer (CStruct "ecs_world_t")
+       start =
+         [ CDeclStmt { ty = worldType, name = "world", initializer = Just (callNamed "ecs_init" []) }
+         , CExprStmt (callNamed "xast_register" [worldVar])
+         , CExprStmt (callNamed "setvbuf" [CVar "stdout", CVar "NULL", CVar "_IOFBF", CIntLit outputBufferSize])
+         ]
+       body = start
+         ++ map createResource app.resources
+         ++ runPipelines app RunOnce
+         ++ [frameLoop app.frames]
+         ++ runPipelines app RunAtExit
+         ++ [CReturn (Just (callNamed "ecs_fini" [worldVar]))]
+       mainFunction = CFunction
+         { linkage = CExternal
+         , ty      = CInt
+         , name    = "main"
+         , args    = []
+         , body    = body
+         }
+   in CProgram
+      { path         = mainFilename
+      , includes     = [registrationFilename]
+      , declarations = [CFunc mainFunction]
+      }
+
+-- | The buffer of the standard output, written out once a frame.
+outputBufferSize :: Integer
+outputBufferSize = 65536
+
+-- | E.g. @ecs_singleton_set(world, Main_Gravity, { .g = 1 });@, or
+--   @ecs_add_id(world, Main_Quit, Main_Quit);@ for a type without data.
+createResource :: AppResource -> CStmt
+createResource resource = case resource.fields of
+   [] ->
+      let typeId = CVar resource.typeName.text
+      in CExprStmt (callNamed "ecs_add_id" [worldVar, typeId, typeId])
+   fields ->
+      let value = CCompound
+            { compoundType = Nothing
+            , initializers = L.forEach fields (\field -> (field.name.inner, appValueExpr field.value))
+            }
+      in CExprStmt (callNamed "ecs_singleton_set" [worldVar, CVar resource.typeName.text, value])
+
+appValueExpr :: AppValue -> CExpr
+appValueExpr = \case
+   AppInteger integer -> CIntLit integer
+   AppDouble double   -> CFloatLit double
+   AppCtor ctor       -> CVar ctor.inner
+
+-- | E.g. @ecs_run(world, ecs_id(Main_Setup), 0, NULL);@ for each system of the
+--   pipelines that run so, in their order.
+runPipelines :: App -> PipelineRun -> [CStmt]
+runPipelines app run =
+   [ CExprStmt (callNamed "ecs_run" [worldVar, ecsComponentId name, CIntLit 0, CVar "NULL"])
+   | pipeline <- app.pipelines
+   , pipeline.run == run
+   , name <- pipeline.systems
+   ]
+
+-- | Runs the frames: a number of them, or until the world is asked to quit.
+frameLoop :: Maybe Int -> CStmt
+frameLoop frames =
+   let progress = callNamed "ecs_progress" [worldVar, CIntLit 0]
+       flush = CExprStmt (callNamed "fflush" [CVar "stdout"])
+   in case frames of
+      Just count -> CFor { counter = "frame", count = CIntLit (toInteger count), loopBody = [CExprStmt progress, flush] }
+      Nothing    -> CWhile { condition = progress, body = CBlock [flush] }
 
 -- | A type without data is its own id; a component has an id of its own.
 termId :: KirBinding -> CExpr

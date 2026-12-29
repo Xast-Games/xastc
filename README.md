@@ -2,11 +2,22 @@
 
 **xastc** is an official Xast language compiler, written in Haskell, which compiles to efficient C.
 
+## Install
+
+```
+scripts/install-linux.sh              build and install to ~/.local (--dev links Std to the repo, --uninstall removes it)
+scripts\install-windows.bat           build and install to %LOCALAPPDATA%\Programs\xastc and add it to PATH
+```
+
+Building needs cabal and GHC. A program with `[app]` is linked with Flecs: set `XAST_FLECS` to the folder with `flecs.h` and `flecs.c`, or pass `--flecs DIR`.
+
 ## Usage
 
 ```
 xastc check [DIR]            parse and analyze the project
-xastc build [DIR]            generate C and check it with a C compiler (--cc, --no-cc, --flecs, --out)
+xastc build [DIR]            generate C and check it with a C compiler (--cc, --no-cc, --flecs, --out);
+                             a project with [app] is linked into build/NAME
+xastc run [DIR]              build the program of [app] and run it
 xastc dump STAGE [DIR]       print one stage: parsed, desugared, kira or c  (-m MODULE)
 ```
 
@@ -108,7 +119,7 @@ xastc dump STAGE [DIR]       print one stage: parsed, desugared, kira or c  (-m 
     - [x] A system loops over every entity of a table (`docs/app.md`, 4)
     - [x] A system writes its result slots: several components of its group and its `*R` resources; a system of singletons runs once, without the loop
     - [x] Registering Flecs components, tags, singletons and systems: `xast_register` (`docs/app.md`, 3)
-    - [ ] Running a world: the generated `main` and the pipelines of `[app]` (`docs/app.md`, 2)
+    - [x] Running a world: the generated `main` and the pipelines of `[app]`, run in sequence (`docs/app.md`, 8)
     - [x] `@Tag` and `@Singleton` as Flecs tags and singletons, with their errors (`docs/app.md`, 3)
     - [x] `@Permanent` zero-sized singletons such as `Console`: no term and nothing in Flecs (`docs/app.md`, 3)
     - [ ] Flecs terms for `?T`, `!T` and `$T`
@@ -132,20 +143,22 @@ xastc dump STAGE [DIR]       print one stage: parsed, desugared, kira or c  (-m 
   - [x] `xast.toml`
   - [x] Dependencies by path
   - [x] Finding Std
-  - [x] `scripts/install.sh`
+  - [x] `scripts/install-linux.sh` and `scripts/install-windows.bat`: per-user install, like the other Xast tools
   - [ ] Use of the `[api]` table
   - [ ] `[dataflow]` table and per-package modes
   - [ ] Dependency versions, a lock file and remote dependencies
   - [ ] Linking the C output of dependencies
   - [ ] `[native]` table: headers, include directories, libraries and `pkg-config` packages, passed to the C compiler by `build`
   - [ ] `[app]` table: pipelines, the stop and the resources, and the generated `main` (`docs/app.md`, 2)
+    - [x] `run` as `"once"`, `"every-frame"` and `"at-exit"`, `systems` by name, `stop.frames`, resources with number and Bool fields
+    - [ ] `{ fixed = N }`, `after`, `schedule`, `thread`, `workers`, `stop.when`, `{ name, after }` entries
 
 - [ ] Standard library
   - [x] `Prelude`, `Bool`, `Char`, `Num`, `Ops`, `Option`, `Result`, `String`, `Error`, `Function`, `Trace`
   - [ ] ECS singletons
     - [x] `Console` in `Std.Console`, with the `printInt` intrinsic
     - [ ] `FileSystem`
-    - [ ] Registering them in the world for `| *R` resources
+    - [ ] Registering them in the world for `with *R` resources
   - [ ] `Std.Alloc` intrinsics
   - [ ] Effects: a token such as `*Frame`, taken and handed back by calls with side effects, orders them (`readInt (*Console) -> (Int, *Console)`)
   - [ ] `Vec`

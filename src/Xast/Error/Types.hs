@@ -288,7 +288,7 @@ instance ToSemError OwnershipError where
 -- | A system signature that does not fit the ECS.
 data SystemError
    = SEResourceNotSingleton
-      { location     :: Location  -- ^ the resource after @|@
+      { location     :: Location  -- ^ the resource after @with@
       , resourceType :: Type
       }
    | SESingletonInQuery
@@ -560,5 +560,54 @@ data XastError
       { moduleName     :: Module
       , firstPackage   :: PackageName
       , secondPackage  :: PackageName
+      }
+   | XastAppError AppError
+   | XastFlecsNotFound
+   | XastFlecsSourceNotFound
+      { directory :: FilePath  -- ^ the directory of @flecs.h@, which has no @flecs.c@
+      }
+   | XastLinkFailed
+      { compiler :: String
+      , program  :: FilePath  -- ^ e.g. @build/hello@
+      }
+   deriving Show
+
+-- | A mistake in the @[app]@ table of xast.toml.
+data AppError
+   = AppUnknownSystem
+      { system :: Text  -- ^ as written, e.g. @Move@
+      }
+   | AppAmbiguousSystem
+      { system  :: Text
+      , declaringModules :: [Module]  -- ^ each declares a system of that name
+      }
+   | AppSystemNotScheduled
+      { system :: Text
+      }
+   | AppSystemScheduledTwice
+      { system :: Text
+      }
+   | AppUnknownResource
+      { resource :: Text
+      }
+   | AppUnusedResource
+      { resource :: Text  -- ^ a singleton that no system uses, so the program has no such type
+      }
+   | AppAmbiguousResource
+      { resource :: Text
+      , declaringModules :: [Module]
+      }
+   | AppMissingField
+      { resource :: Text
+      , field    :: Text
+      }
+   | AppUnknownField
+      { resource :: Text
+      , field    :: Text
+      }
+   | AppFieldValue
+      { resource :: Text
+      , field    :: Text
+      , expected :: String  -- ^ e.g. @an integer@
       }
    deriving Show

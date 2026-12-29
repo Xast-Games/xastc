@@ -1,5 +1,6 @@
 module Main (main) where
    
+import qualified App
 import qualified Codegen
 import qualified EraseZero
 import qualified Errors
@@ -24,4 +25,5 @@ tests = TestList
    , TestLabel "Lowerer"      Lowerer.tests
    , TestLabel "Codegen"      Codegen.tests
    , TestLabel "Errors"       Errors.tests
+   , TestLabel "App"          App.tests
    ]

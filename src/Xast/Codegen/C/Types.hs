@@ -33,6 +33,7 @@ data EcsDeclaration = EcsDeclaration
 data EcsIdKind
    = EcsComponentId  -- ^ a type with data: @ECS_COMPONENT_DECLARE(Main_Pos);@
    | EcsTagId        -- ^ a type without data: @ECS_TAG_DECLARE(Main_Enemy);@
+   | EcsSystemId     -- ^ a system: @ECS_SYSTEM_DECLARE(Main_Move);@
    deriving (Eq, Show)
 
 data CTaggedUnionDefinition = CTaggedUnionDefinition

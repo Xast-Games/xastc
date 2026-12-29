@@ -54,6 +54,7 @@
   \alt \lit{Label} \lit{(} <TypeIdent> \lit{)}
   \alt \lit{Parallel}
   \alt \lit{Singleton}
+  \alt \lit{Permanent}
   \alt \lit{Copyable} [ \lit{(} <FnIdent> \lit{)} ]
   \alt \lit{Pod}
   \alt \lit{Drop} \lit{(} <FnIdent> \lit{)}
@@ -124,14 +125,11 @@
 
 \begin{grammar}
 
-<SystemDef> ::= \{ <Modifier> \} \lit{system} <TypeIdent> \{ <QueriedEntity> \} \lit{-\textgreater{}} <Type> [ <WithClause> ] \lit{;}
+<SystemDef> ::= \{ <Modifier> \} \lit{system} <TypeIdent> \{ <QueriedEntity> \} [ <Resources> ] \lit{-\textgreater{}} <Type> \lit{;}
 
 <QueriedEntity> ::= \lit{\#(} <Type> \{ \lit{,} <Type> \} [ \lit{,} ] \lit{)}
 
-<WithClause> ::= \lit{with} <WithItem> \{ \lit{,} <WithItem> \}
-
-<WithItem> ::= \lit{event} \lit{:} <Type>
-  \alt \lit{res} \lit{:} <Type>
+<Resources> ::= \lit{with} <MarkedType> \{ \lit{,} <MarkedType> \} [ \lit{,} ]
 
 <SystemImpl> ::= \lit{system} <TypeIdent> [ <EntityPattern> \{ \lit{,} <EntityPattern> \} ] [ \lit{with} <AtomPattern> \{ <AtomPattern> \} ] \lit{=} <Expr> \lit{;}
 
@@ -278,7 +276,7 @@
 
 <GenericIdent> ::= <lower-case-letter>
 
-<Reserved> ::= \lit{type} | \lit{fn} | \lit{let} | \lit{in} | \lit{if} | \lit{then} | \lit{else} | \lit{match} | \lit{system} | \lit{with} | \lit{extern} | \lit{event} | \lit{res}
+<Reserved> ::= \lit{type} | \lit{fn} | \lit{let} | \lit{in} | \lit{if} | \lit{then} | \lit{else} | \lit{match} | \lit{system} | \lit{with} | \lit{extern} | \lit{event} | \lit{res} | \lit{module} | \lit{exports} | \lit{use}
 
 <Whitespace> ::= \{ <space> | <newline> | <LineComment> \}
 

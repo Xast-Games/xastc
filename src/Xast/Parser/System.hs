@@ -37,7 +37,7 @@ systemDef modifiers = withLoc $ do
 
 systemSingletons :: Parser [Located MarkedType]
 systemSingletons =
-   let optionalSingletons = optional (symbol "|" *> markedType `sepEndBy1` symbol ",")
+   let optionalSingletons = optional (symbol "with" *> markedType `sepEndBy1` symbol ",")
    in fromMaybe [] <$> optionalSingletons
 
 queriedEntity :: Parser QueriedEntity
@@ -49,7 +49,7 @@ systemImpl = withLoc $ do
    _           <- symbol "system"
    name        <- typeIdent
    entities    <- entityPattern `sepBy` symbol ","
-   with        <- optional $ symbol "|" *> some atomPattern'
+   with        <- optional $ symbol "with" *> some atomPattern'
    _           <- symbol "="
    body        <- expr
    _           <- endOfStmt
