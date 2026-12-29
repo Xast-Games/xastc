@@ -15,6 +15,7 @@ data CProgram = CProgram
 
 data CDecl 
    = CEcsDeclare EcsDeclaration
+   | CEcsExtern EcsDeclaration  -- ^ an id defined in another file: @extern ECS_COMPONENT_DECLARE(Main_Pos);@
    | CStructDef CStructDefinition
    | CTaggedUnionDef CTaggedUnionDefinition
    | CEnumDef CEnumDefinition

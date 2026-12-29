@@ -59,6 +59,7 @@ prettyDecl (CFunc func) = prettyFunction func <> hardline
 prettyDecl (CFuncPrototype func) = prettySignature func <> ";" <> hardline
 prettyDecl (CGlob global) = prettyGlobal global <> hardline
 prettyDecl (CEcsDeclare declaration) = prettyEcsDeclaration declaration <> hardline
+prettyDecl (CEcsExtern declaration) = "extern" <+> prettyEcsDeclaration declaration <> hardline
 prettyDecl (CStructDef struct) = prettyStructDef struct <> hardline
 prettyDecl (CEnumDef enum) = prettyEnumDef enum <> hardline
 prettyDecl (CTaggedUnionDef taggedUnion) = prettyTaggedUnionDef taggedUnion <> hardline

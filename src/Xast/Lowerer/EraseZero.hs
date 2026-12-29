@@ -240,6 +240,7 @@ eraseInstruct env = \case
    KirConstruct builtType ctor args dst -> eraseConstruct env builtType ctor args dst
    KirAssign binding value            -> eraseAssign env binding value
    KirStore storedType dest value     -> eraseStore env storedType dest value
+   KirSetSingleton setType component value -> (env, [eraseSetSingleton env setType component value])
    KirField fieldType src ctor fieldName dst -> eraseField env fieldType src ctor fieldName dst
    KirMatch matchType scrutinee arms fallback dest exhaustive ->
       eraseMatch env matchType scrutinee arms fallback dest exhaustive
@@ -293,6 +294,12 @@ eraseAssign env binding value
    | binding `S.member` env.erasedBindings = (env, [])
    | isErasedValue env value               = (env, [])
    | otherwise                             = (env, [KirAssign binding value])
+
+-- | A singleton without data is still created, only without a value.
+eraseSetSingleton :: ErasureEnv -> Type -> KirName -> KirValue -> KirInstruct
+eraseSetSingleton env setType component value
+   | isZeroSized env.context.zstTypes setType = KirSetSingleton (TyTuple []) component KirUnit
+   | otherwise                                = KirSetSingleton setType component value
 
 -- | Storing a zero-sized value is dropped. A local that was to hold it becomes
 --   erased, so later uses of that local disappear too.

@@ -239,6 +239,12 @@ data KirInstruct
       , dest  :: KirDest
       , value :: KirValue
       }
+   -- | Creates a singleton of the world, or replaces the one there is.
+   | KirSetSingleton
+      { ty        :: Type     -- ^ @()@ once erased, for a singleton without data
+      , component :: KirName  -- ^ e.g. @Main_Counter@
+      , value     :: KirValue
+      }
    | KirField 
       { ty     :: Type 
       , src    :: KirValue

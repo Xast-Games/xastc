@@ -115,26 +115,6 @@ instance ToDiagnostic AppError where
       AppSystemScheduledTwice system ->
          appMessage ("System " <> quoted system <> " is listed in [app] more than once") []
 
-      AppUnknownResource resource ->
-         appMessage ("No @Singleton type " <> quoted resource <> " with a value in the modules of the project")
-            [ Hint "A resource of [app.resources] is a @Singleton type; a @Permanent one has no value to give" ]
-
-      AppUnusedResource resource ->
-         appMessage ("Resource " <> quoted resource <> " is used by no system, so there is nothing to create")
-            [ Hint "A program has only the types its systems use; remove it from [app.resources] or use it in a system" ]
-
-      AppAmbiguousResource resource modules ->
-         appMessage ("Resource " <> quoted resource <> " is declared in " <> moduleList modules) []
-
-      AppMissingField resource field ->
-         appMessage ("Resource " <> quoted resource <> " has no value for its field " <> quoted field) []
-
-      AppUnknownField resource field ->
-         appMessage ("Resource " <> quoted resource <> " has no field " <> quoted field) []
-
-      AppFieldValue resource field expected ->
-         appMessage ("Field " <> quoted field <> " of resource " <> quoted resource <> " must be " <> expected) []
-
 -- | An error of the [app] table, which has no position in the source.
 appMessage :: String -> [Note Message] -> Diagnostic Message
 appMessage message = messageOnly ("[app]: " <> message)

@@ -2,7 +2,6 @@
 {-# LANGUAGE OverloadedStrings #-}
 module App where
 
-import qualified Data.Map as M
 import qualified Data.Text as T
 import qualified SemAnalyzer as Analyzer
 import qualified Toml
@@ -35,13 +34,11 @@ tests = TestList
 
 configTests :: Test
 configTests = TestList
-   [ TestLabel "pipelines, the stop and the resources are read" $ TestCase $ do
+   [ TestLabel "the pipelines and the stop are read" $ TestCase $ do
       config <- decodedApp (counterApp "frames = 3")
       assertEqual "runs" [RunOnce, RunEveryFrame, RunAtExit] (map (.run) config.pipelines)
       assertEqual "systems" [["Greet"], ["Count"], ["Total"]] (map (.systems) config.pipelines)
       assertEqual "frames" (Just 3) config.stop.frames
-      let counter = M.fromList [("n", ConfigInteger 10), ("rate", ConfigDouble 1.5)]
-      assertEqual "resources" (M.fromList [("Counter", counter)]) config.resources
 
    , TestLabel "without [app.stop] the program has no number of frames" $ TestCase $ do
       config <- decodedApp (counterApp "")
@@ -70,18 +67,6 @@ checkTests = TestList
       assertAppRejected isScheduledTwice
          (pipeline "\"once\"" "Greet\", \"Total" ++ pipeline "\"every-frame\"" "Count\", \"Greet")
 
-   , TestLabel "a resource that is not a singleton" $ TestCase $
-      assertAppRejected isUnknownResource (allPipelines ++ ["[app.resources]", "Point = { n = 1 }"])
-
-   , TestLabel "a resource without a field" $ TestCase $
-      assertAppRejected isMissingField (allPipelines ++ ["[app.resources]", "Counter = { n = 1 }"])
-
-   , TestLabel "a resource with a field its type does not have" $ TestCase $
-      assertAppRejected isUnknownField (allPipelines ++ ["[app.resources]", "Counter = { n = 1, rate = 2.0, size = 3 }"])
-
-   , TestLabel "a fraction for an integer field" $ TestCase $
-      assertAppRejected isFieldValue (allPipelines ++ ["[app.resources]", "Counter = { n = 1.5, rate = 2.0 }"])
-
    , TestLabel "a system is named with its module" $ TestCase $ do
       source <- generatedMain (pipeline "\"once\"" "T.Greet\", \"T.Total" ++ pipeline "\"every-frame\"" "T.Count")
       assertHas source "ecs_run(world, ecs_id(T_Greet), 0, NULL);"
@@ -89,9 +74,9 @@ checkTests = TestList
 
 mainTests :: Test
 mainTests = TestList
-   [ TestLabel "the resources are created before the systems that run once" $ TestCase $ do
+   [ TestLabel "the systems that run once come before the frames" $ TestCase $ do
       source <- flatMain
-      assertHas source "ecs_singleton_set(world, T_Counter, { .n = 10, .rate = 1.5 }); ecs_run(world, ecs_id(T_Greet), 0, NULL);"
+      assertHas source "setvbuf(stdout, NULL, _IOFBF, 65536); ecs_run(world, ecs_id(T_Greet), 0, NULL); for"
 
    , TestLabel "a number of frames is a loop that writes the output out each frame" $ TestCase $ do
       source <- flatMain
@@ -102,7 +87,7 @@ mainTests = TestList
       assertHas source "} ecs_run(world, ecs_id(T_Total), 0, NULL); return ecs_fini(world);"
 
    , TestLabel "without a number of frames the loop runs until the world quits" $ TestCase $ do
-      source <- generatedFile "main.c" (allPipelines ++ resources)
+      source <- generatedFile "main.c" allPipelines
       assertHas (flat source) "while (ecs_progress(world, 0)) { fflush(stdout); }"
 
    , TestLabel "a system of every frame is in the phase of every frame, others in none" $ TestCase $ do
@@ -114,13 +99,6 @@ mainTests = TestList
       source <- generatedFile "xast_register.h" counterLines
       assertHas source "ECS_SYSTEM_DECLARE(T_Greet);"
       assertHas source "ecs_id(T_Greet) = ecs_system_init("
-
-   , TestLabel "a resource without data is added to itself" $ TestCase $ do
-      source <- generatedFile "main.c" (counterLines ++ ["Quit = {}"])
-      assertHas source "ecs_add_id(world, T_Quit, T_Quit);"
-
-   , TestLabel "a resource that no system uses" $ TestCase $
-      assertAppRejected isUnusedResource (counterLines ++ ["Unused = {}"])
 
    , TestLabel "main is not a header" $ TestCase $ do
       source <- generatedFile "main.c" counterLines
@@ -157,30 +135,23 @@ assertExampleOutput directory = do
 
 -- Helpers -------------------------------------------------------------------
 
--- | Module @T@ with a counter singleton and three systems.
+-- | Module @T@ with a counter singleton, a system that creates it and two that use it.
 declarations :: [Text]
 declarations =
-   [ "@Pod extern type Double;"
-   , "@Singleton"
+   [ "@Singleton"
    , "@Pod"
-   , "type Counter = Counter { n : Int, rate : Double };"
-   , "@Pod"
-   , "type Point = Point { n : Int };"
-   , "@Singleton"
-   , "type Quit = Quit;"
-   , "@Singleton"
-   , "type Unused = Unused;"
-   , "system Greet with Counter -> ();"
-   , "system Greet with counter = ();"
+   , "type Counter = Counter { n : Int };"
+   , "system Greet -> Counter;"
+   , "system Greet = Counter { n = 10 };"
    , "system Count with *Counter -> Counter;"
    , "system Count with counter = counter { n = counter.n + 1 };"
-   , "system Total with Counter, Quit -> ();"
-   , "system Total with counter quit = ();"
+   , "system Total with Counter -> ();"
+   , "system Total with counter = ();"
    ]
 
 -- | The @[app]@ of the counter, with the lines of its @[app.stop]@.
 counterApp :: Text -> [Text]
-counterApp stop = allPipelines ++ ["[app.stop]", stop] ++ resources
+counterApp stop = allPipelines ++ ["[app.stop]", stop]
 
 counterLines :: [Text]
 counterLines = counterApp "frames = 3"
@@ -190,9 +161,6 @@ allPipelines =
    pipeline "\"once\"" "Greet"
       ++ pipeline "\"every-frame\"" "Count"
       ++ pipeline "\"at-exit\"" "Total"
-
-resources :: [Text]
-resources = ["[app.resources]", "Counter = { n = 10, rate = 1.5 }"]
 
 -- | One @[[app.pipeline]]@; the systems are written inside the quotes of one string.
 pipeline :: Text -> Text -> [Text]
@@ -239,7 +207,7 @@ generatedFile path appLines = generated appLines >>= \case
       _         -> assertFailure ("no " <> path)
 
 generatedMain :: [Text] -> IO Text
-generatedMain appLines = flat <$> generatedFile "main.c" (appLines ++ resources)
+generatedMain appLines = flat <$> generatedFile "main.c" appLines
 
 flatMain :: IO Text
 flatMain = flat <$> generatedFile "main.c" counterLines
@@ -262,12 +230,7 @@ assertHas :: Text -> Text -> Assertion
 assertHas source expected =
    assertBool ("no `" <> T.unpack expected <> "` in\n" <> T.unpack source) (expected `T.isInfixOf` source)
 
-isUnknownSystem, isNotScheduled, isScheduledTwice, isUnknownResource, isUnusedResource, isMissingField, isUnknownField, isFieldValue :: AppError -> Bool
+isUnknownSystem, isNotScheduled, isScheduledTwice :: AppError -> Bool
 isUnknownSystem = \case { AppUnknownSystem {} -> True; _ -> False }
 isNotScheduled = \case { AppSystemNotScheduled {} -> True; _ -> False }
 isScheduledTwice = \case { AppSystemScheduledTwice {} -> True; _ -> False }
-isUnknownResource = \case { AppUnknownResource {} -> True; _ -> False }
-isUnusedResource = \case { AppUnusedResource {} -> True; _ -> False }
-isMissingField = \case { AppMissingField {} -> True; _ -> False }
-isUnknownField = \case { AppUnknownField {} -> True; _ -> False }
-isFieldValue = \case { AppFieldValue {} -> True; _ -> False }

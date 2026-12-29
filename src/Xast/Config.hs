@@ -1,5 +1,4 @@
 {-# LANGUAGE DeriveGeneric #-}
-{-# LANGUAGE GADTs #-}
 {-# LANGUAGE LambdaCase #-}
 {-# LANGUAGE OverloadedStrings #-}
 module Xast.Config where
@@ -124,7 +123,6 @@ apiConfigCodec = ApiConfig
 data AppConfig = AppConfig
    { pipelines :: [PipelineConfig]
    , stop      :: StopConfig
-   , resources :: M.Map Text (M.Map Text ConfigValue)  -- ^ singleton type → field → value
    }
    deriving (Eq, Show, Generic)
 
@@ -132,7 +130,6 @@ appConfigCodec :: TomlCodec AppConfig
 appConfigCodec = AppConfig
    <$> Toml.list pipelineConfigCodec "pipeline" .= (.pipelines)
    <*> stopConfigCodec "stop"                   .= (.stop)
-   <*> resourcesCodec "resources"               .= (.resources)
 
 -- | One @[[app.pipeline]]@.
 data PipelineConfig = PipelineConfig
@@ -180,39 +177,6 @@ stopConfigCodec key =
        tableCodec = StopConfig <$> framesCodec .= (.frames)
        noStop = StopConfig { frames = Nothing }
    in Toml.dimap Just (fromMaybe noStop) (optionalTable tableCodec key)
-
--- | @[app.resources]@, e.g. @Gravity = { g = 1 }@; empty when missing.
-resourcesCodec :: Toml.Key -> TomlCodec (M.Map Text (M.Map Text ConfigValue))
-resourcesCodec key =
-   let fieldsCodec = Toml.tableMap Toml._KeyText (Toml.match configValueBiMap)
-       tableCodec = Toml.tableMap Toml._KeyText fieldsCodec key
-   in Toml.dimap Just (fromMaybe M.empty) (optionalWhen (Toml.TableNotFound key) tableCodec)
-
--- | The value of a field of a resource.
-data ConfigValue
-   = ConfigInteger Integer
-   | ConfigDouble Double
-   | ConfigBool Bool
-   deriving (Eq, Show, Generic)
-
-configValueBiMap :: Toml.TomlBiMap ConfigValue Toml.AnyValue
-configValueBiMap = Toml.BiMap
-   { forward  = Right . anyValueOf
-   , backward = configValueOf
-   }
-
-anyValueOf :: ConfigValue -> Toml.AnyValue
-anyValueOf = \case
-   ConfigInteger whole   -> Toml.AnyValue (Toml.Integer whole)
-   ConfigDouble fraction -> Toml.AnyValue (Toml.Double fraction)
-   ConfigBool truth      -> Toml.AnyValue (Toml.Bool truth)
-
-configValueOf :: Toml.AnyValue -> Either Toml.TomlBiMapError ConfigValue
-configValueOf (Toml.AnyValue value) = case value of
-   Toml.Integer whole   -> Right (ConfigInteger whole)
-   Toml.Double fraction -> Right (ConfigDouble fraction)
-   Toml.Bool truth      -> Right (ConfigBool truth)
-   _                    -> Left (Toml.ArbitraryError "a field of a resource is a number or a boolean")
 
 -- | A table that may be missing.
 optionalTable :: TomlCodec a -> Toml.Key -> TomlCodec (Maybe a)

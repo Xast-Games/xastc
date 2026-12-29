@@ -19,6 +19,7 @@ tests = TestList
    [ TestLabel "Systems" systemTests
    , TestLabel "Registration" registrationTests
    , TestLabel "Intrinsics" intrinsicTests
+   , TestLabel "Creation" creationTests
    , TestLabel "an integer is printed as is" $ TestCase $
       assertPrints (CIntLit 42) "42"
 
@@ -147,6 +148,41 @@ registrationTests = TestList
 
    , TestLabel "the registration includes the modules of its systems" $ TestCase $
       assertRegistrationHas "#include \"src/T.h\""
+   ]
+
+creationTests :: Test
+creationTests = TestList
+   [ TestLabel "a created singleton is set in the world" $ TestCase $ do
+      source <- sourceOf creatingDeclarations
+      assertHas source "ecs_singleton_set_ptr((*it).world, T_Gravity, &"
+      assertHas source "ecs_add_id((*it).world, T_Quit, T_Quit);"
+
+   , TestLabel "the module refers to the ids of what it creates" $ TestCase $ do
+      source <- sourceOf creatingDeclarations
+      assertHas source "extern ECS_COMPONENT_DECLARE(T_Gravity);"
+      assertHas source "extern ECS_TAG_DECLARE(T_Quit);"
+
+   , TestLabel "a created singleton is registered as a singleton" $ TestCase $ do
+      source <- generatedFile "xast_register.h" creatingDeclarations
+      assertHas source "ECS_COMPONENT_DEFINE(world, T_Gravity);"
+      assertHas source "ecs_add_id(world, ecs_id(T_Gravity), EcsSingleton);"
+      assertHas source "ECS_TAG_DEFINE(world, T_Quit);"
+
+   , TestLabel "a system that only creates has no query" $ TestCase $ do
+      source <- generatedFile "xast_register.h" creatingDeclarations
+      assertBool "query terms" (not (".query.terms" `T.isInfixOf` source))
+   ]
+
+-- | A system that creates a singleton with data and one without.
+creatingDeclarations :: [Text]
+creatingDeclarations =
+   [ "@Singleton"
+   , "@Pod"
+   , "type Gravity = Gravity { g : Int };"
+   , "@Singleton"
+   , "type Quit = Quit;"
+   , "system Setup -> (Gravity, Quit);"
+   , "system Setup = (Gravity { g = 1 }, Quit);"
    ]
 
 intrinsicTests :: Test

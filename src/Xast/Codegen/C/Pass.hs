@@ -19,7 +19,7 @@ import Data.List (find)
 import Data.Maybe (fromMaybe, isJust, mapMaybe, maybeToList, listToMaybe)
 import Data.Text (Text)
 
-import Xast.App (App (..), AppField (..), AppPipeline (..), AppResource (..), AppValue (..))
+import Xast.App (App (..), AppPipeline (..))
 import Xast.AST
 import Xast.Codegen.C.Intrinsics (IntrinsicBody, IntrinsicSite (..), intrinsicBodies)
 import Xast.Codegen.C.Monad (CCodegen, runCodegen, CCodegenEnv (..))
@@ -183,8 +183,8 @@ registerSystem scheduled =
 mainFilename :: FilePath
 mainFilename = "main.c"
 
--- | @int main()@ of a standalone program: creates the world and the resources,
---   runs the pipelines of @[app]@ and destroys the world.
+-- | @int main()@ of a standalone program: creates the world, runs the
+--   pipelines of @[app]@ and destroys the world.
 codegenMain :: App -> CProgram
 codegenMain app =
    let worldType = CPointer (CStruct "ecs_world_t")
@@ -194,7 +194,6 @@ codegenMain app =
          , CExprStmt (callNamed "setvbuf" [CVar "stdout", CVar "NULL", CVar "_IOFBF", CIntLit outputBufferSize])
          ]
        body = start
-         ++ map createResource app.resources
          ++ runPipelines app RunOnce
          ++ [frameLoop app.frames]
          ++ runPipelines app RunAtExit
@@ -215,26 +214,6 @@ codegenMain app =
 -- | The buffer of the standard output, written out once a frame.
 outputBufferSize :: Integer
 outputBufferSize = 65536
-
--- | E.g. @ecs_singleton_set(world, Main_Gravity, { .g = 1 });@, or
---   @ecs_add_id(world, Main_Quit, Main_Quit);@ for a type without data.
-createResource :: AppResource -> CStmt
-createResource resource = case resource.fields of
-   [] ->
-      let typeId = CVar resource.typeName.text
-      in CExprStmt (callNamed "ecs_add_id" [worldVar, typeId, typeId])
-   fields ->
-      let value = CCompound
-            { compoundType = Nothing
-            , initializers = L.forEach fields (\field -> (field.name.inner, appValueExpr field.value))
-            }
-      in CExprStmt (callNamed "ecs_singleton_set" [worldVar, CVar resource.typeName.text, value])
-
-appValueExpr :: AppValue -> CExpr
-appValueExpr = \case
-   AppInteger integer -> CIntLit integer
-   AppDouble double   -> CFloatLit double
-   AppCtor ctor       -> CVar ctor.inner
 
 -- | E.g. @ecs_run(world, ecs_id(Main_Setup), 0, NULL);@ for each system of the
 --   pipelines that run so, in their order.
@@ -374,11 +353,25 @@ codegenOne definedIn kira = do
 
    -- Prototypes first, so functions may call each other in any order
    let functions = systemFns ++ pureFns
-   let declarations = map CFuncPrototype functions ++ map CFunc functions
+   let declarations = createdSingletonIds kira ++ map CFuncPrototype functions ++ map CFunc functions
    let path = moduleHeader kira.moduleName
    let includes = calledModuleHeaders definedIn kira
 
    return CProgram {..}
+
+-- | The ids of the singletons the systems of a module create. The
+--   registration defines them; the module only refers to them.
+createdSingletonIds :: Kira -> [CDecl]
+createdSingletonIds kira =
+   let created = L.dedup
+         [ (component, isUnitType setType)
+         | system <- kira.systems
+         , KirSetSingleton setType component _ <- system.body.instructs
+         ]
+       declaration (component, withoutData) =
+         let kind = if withoutData then EcsTagId else EcsComponentId
+         in CEcsExtern EcsDeclaration { kind = kind, name = component }
+   in map declaration created
 
 -- | The module of every function and system.
 functionModules :: [Kira] -> M.Map KirName Module
@@ -549,6 +542,9 @@ codegenInstruct = \case
       DestBinding {}    -> assignToDest dest value
       DestField {}      -> assignToDest dest value
    
+   KirSetSingleton setType component value ->
+      pure [CExprStmt (setSingleton setType component value)]
+
    KirConstruct { ty = builtType, ctor = ctor, args = fields, dst = KirName resultName } -> do
       env <- ask
       let value = constructExpr env.types builtType ctor (map valueToExpr fields)
@@ -563,6 +559,16 @@ codegenInstruct = \case
       env <- ask
       let scrutineeExpr = matchedTag env.types arms (valueToExpr scrutinee)
       codegenMatch matchType scrutineeExpr arms fallback dest exhaustive
+
+-- | E.g. @ecs_singleton_set_ptr((*it).world, Main_Counter, &t3)@, or
+--   @ecs_add_id((*it).world, Main_Quit, Main_Quit)@ for a singleton without data.
+setSingleton :: Type -> KirName -> KirValue -> CExpr
+setSingleton setType component value =
+   let world = CMember (CUnary Deref (CVar "it")) "world"
+       typeName = CVar component.text
+   in if isUnitType setType
+      then callNamed "ecs_add_id" [world, typeName, typeName]
+      else callNamed "ecs_singleton_set_ptr" [world, typeName, CUnary AddrOf (valueToExpr value)]
 
 -- | A static inline C function for one intrinsic instance.
 --   The body comes from 'intrinsicBodies'.

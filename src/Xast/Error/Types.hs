@@ -587,27 +587,4 @@ data AppError
    | AppSystemScheduledTwice
       { system :: Text
       }
-   | AppUnknownResource
-      { resource :: Text
-      }
-   | AppUnusedResource
-      { resource :: Text  -- ^ a singleton that no system uses, so the program has no such type
-      }
-   | AppAmbiguousResource
-      { resource :: Text
-      , declaringModules :: [Module]
-      }
-   | AppMissingField
-      { resource :: Text
-      , field    :: Text
-      }
-   | AppUnknownField
-      { resource :: Text
-      , field    :: Text
-      }
-   | AppFieldValue
-      { resource :: Text
-      , field    :: Text
-      , expected :: String  -- ^ e.g. @an integer@
-      }
    deriving Show

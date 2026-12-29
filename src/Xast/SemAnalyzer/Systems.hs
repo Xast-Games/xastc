@@ -3,7 +3,7 @@ module Xast.SemAnalyzer.Systems where
 
 import qualified Data.Set as S
 
-import Control.Monad (forM, forM_, when)
+import Control.Monad (filterM, forM, forM_, when)
 import Control.Monad.State (modify)
 
 import Data.List (inits)
@@ -89,11 +89,63 @@ splitResult slotCount written = case written of
    TyTuple elements   -> elements
    _                  -> [written]
 
+-- | The elements of a result: a tuple's elements, none for @()@, or the result itself.
+resultElements :: Type -> [Type]
+resultElements = \case
+   TyTuple elements -> elements
+   single           -> [single]
+
+-- | A system's result split into its slots and the resources it creates.
+data SplitResult = SplitResult
+   { slotTypes :: [Type]  -- ^ the written type of each slot of 'systemSlots', if there are as many
+   , created   :: [Type]  -- ^ the singletons it returns without taking them after @with@
+   }
+   deriving Show
+
+-- | Splits a result. The resources a system creates come last: a singleton is
+--   never a component of a group, and one taken after @with@ has its own slot,
+--   so the trailing singletons that are not taken are the created ones.
+splitSlots
+   :: [Type]  -- ^ the singletons among the elements of the result
+   -> SystemDef
+   -> SplitResult
+splitSlots singletons systemDef =
+   let slotCount = length (systemSlots systemDef)
+       taken = map (.node.ty) systemDef.singletons
+       written = systemDef.retType.node
+       elements = resultElements written
+       isCreated element = element `elem` singletons && element `notElem` taken
+       trailing = length (takeWhile isCreated (reverse elements))
+       createdCount = if slotCount == 0 then trailing else min trailing (length elements - 1)
+       (regular, created) = splitAt (length elements - createdCount) elements
+       slotTypes
+         | null created   = splitResult slotCount written
+         | slotCount == 1 = [joinElements regular]
+         | otherwise      = regular
+   in SplitResult { slotTypes = slotTypes, created = created }
+
+-- | The elements as one type: the element itself, or a tuple of them.
+joinElements :: [Type] -> Type
+joinElements = \case
+   [single] -> single
+   elements -> TyTuple elements
+
+-- | The singletons among the elements of a system's result.
+resultSingletons :: SystemDef -> SemAnalyzer [Type]
+resultSingletons systemDef =
+   filterM isSingletonType (resultElements systemDef.retType.node)
+
+isSingletonType :: Type -> SemAnalyzer Bool
+isSingletonType type' = do
+   described <- describeType type'
+   return (maybe False (\description -> description.role == EcsSingleton) described)
+
 checkResultSlots :: SystemDef -> SemAnalyzer ()
 checkResultSlots systemDef = do
+   singletons <- resultSingletons systemDef
    let slots = systemSlots systemDef
        location = systemDef.retType.location
-       writtenTypes = splitResult (length slots) systemDef.retType.node
+       writtenTypes = (splitSlots singletons systemDef).slotTypes
    if length writtenTypes /= length slots
       then errSem (SEResultSlotCount location systemDef.name (length slots) (length writtenTypes))
       else forM_ (zip slots writtenTypes) (checkSlot location systemDef.name)

@@ -1056,6 +1056,30 @@ systemSignatureTests = TestList
    , named "slot of a written resource with another type" $ assertRejected isInvalidResourceSlot $ inModule $ ecsTypes ++
       [ "system Move #(Pos) with *Console -> ((), Pos);" ]
 
+   , named "a system creates a singleton it does not take" $ assertAnalyzes $ inModule $ ecsTypes ++
+      [ "system Setup -> Gravity;"
+      , "system Setup = Gravity 1;"
+      ]
+
+   , named "created singletons come after the slots" $ assertAnalyzes $ inModule $ ecsTypes ++
+      [ "system Move #(Pos) with *Console -> (Pos, Console, Gravity);"
+      , "system Move pos with console = (pos, console, Gravity 1);"
+      ]
+
+   , named "a group slot of several components before a created singleton" $ assertAnalyzes $ inModule $ ecsTypes ++
+      [ "system Move #(Pos, Vel) -> (Pos, Vel, Gravity);"
+      , "system Move pos vel = (pos, vel, Gravity 1);"
+      ]
+
+   , named "a read resource is not replaced" $ assertRejected isResultSlotCount $ inModule $ ecsTypes ++
+      [ "system Setup with Gravity -> Gravity;" ]
+
+   , named "a type that is not a singleton is not created" $ assertRejected isResultSlotCount $ inModule $ ecsTypes ++
+      [ "system Setup -> Pos;" ]
+
+   , named "a created singleton before a slot" $ assertRejected isInvalidResourceSlot $ inModule $ ecsTypes ++
+      [ "system Move with *Console -> (Gravity, Console);" ]
+
    , named "a system prints through the console of another module" $ assertAnalyzes
       [ consoleModule
       , moduleSource

@@ -6,7 +6,7 @@ import qualified Data.Map as M
 import qualified Data.Set as S
 import qualified Xast.Utils.List as L
 
-import Control.Monad (forM, when)
+import Control.Monad (filterM, forM, when)
 import Control.Monad.State (gets)
 
 import Data.List (elemIndex, mapAccumL)
@@ -17,7 +17,7 @@ import Xast.Lowerer.Match (lowerMatchTo)
 import Xast.Lowerer.Monad (Lowerer, freshKirLocalId, freshKirName)
 import Xast.Lowerer.Mono (monoType, tupleCtor)
 import Xast.Lowerer.Types
-import Xast.SemAnalyzer.Systems (ResultSlot (..), slotComponents, splitResult, systemSlots)
+import Xast.SemAnalyzer.Systems (ResultSlot (..), SplitResult (..), resultElements, slotComponents, splitSlots, systemSlots)
 import Xast.Utils.Generic (todo__, todoAt__, unreachableWith)
 
 lowerSystem
@@ -32,8 +32,12 @@ lowerSystem module' systemDef impl = do
    -- a @Permanent resource has no term, so it gets no binding
    let terms = systemTerms systemDef
    permanentTerms <- forM terms (isPermanentType . snd)
+   singletons <- filterM isSingletonType (resultElements systemDef.retType.node)
+   let (termWrites, createdWrites) = systemWrites singletons systemDef
+   -- a @Permanent resource always exists, so creating it does nothing
+   created <- filterM (fmap not . isPermanentType . (.resource)) createdWrites
    let termBindings = numberBindings permanentTerms
-       writes = L.forMaybe (systemWrites systemDef) (bindingWrite termBindings)
+       writes = L.forMaybe termWrites (bindingWrite termBindings)
        writtenIds = S.fromList (map (.binding) writes)
        boundTerms = [ (bindingId, term) | (Just bindingId, term) <- zip termBindings terms ]
    bindings <- forM boundTerms (lowerBinding writtenIds)
@@ -51,7 +55,7 @@ lowerSystem module' systemDef impl = do
    match <- case impl.body of
       ExpMatch _ bodyMatch -> pure bodyMatch
       _ -> unreachableWith "a system body is not a `match`"
-   bodyInstrs <- lowerSystemBody env (exprAnnotation impl.body).ty writes match
+   bodyInstrs <- lowerSystemBody env (exprAnnotation impl.body).ty writes created match
 
    let name = KirName (namespacedName module' impl.name)
    let body = KirBlock { instructs = bodyInstrs, term = KirReturn Nothing }
@@ -69,6 +73,13 @@ data TermWrite = TermWrite
 data SystemWrite = SystemWrite
    { binding :: KirBindingId
    , path    :: [Int]
+   }
+   deriving Show
+
+-- | A singleton the result of a system creates, or replaces, and where its value is in the result.
+data CreatedWrite = CreatedWrite
+   { resource :: Type
+   , path     :: [Int]
    }
    deriving Show
 
@@ -90,10 +101,17 @@ bindingWrite termBindings write = do
 
 -- | A type declared @Permanent, which always exists and has no term in a query.
 isPermanentType :: Type -> Lowerer Bool
-isPermanentType termType = case termType of
+isPermanentType = hasTypeModifier ModPermanent
+
+-- | A type declared @Singleton.
+isSingletonType :: Type -> Lowerer Bool
+isSingletonType = hasTypeModifier ModSingleton
+
+hasTypeModifier :: Modifier -> Type -> Lowerer Bool
+hasTypeModifier modifier termType = case termType of
    TyCon qualified -> do
       template <- gets (M.lookup qualified . (.typeTmpls))
-      return (maybe False (\typeDef -> ModPermanent `elem` typeDef.modifiers) template)
+      return (maybe False (\typeDef -> modifier `elem` typeDef.modifiers) template)
    _ -> pure False
 
 -- | The terms of a system's query, in order: the components of each group, then the resources.
@@ -114,19 +132,42 @@ lowerBinding writtenIds (bindingId, (source, termType)) = do
    let access = if bindingId `S.member` writtenIds then AccessWrite else AccessRead
    return KirBinding { bindType = bindingType, bindSrc = source, bindAccess = access, component = component }
 
--- | Every write of a system: the components its group slots name, then its @*@ resources.
-systemWrites :: SystemDef -> [TermWrite]
-systemWrites systemDef =
+-- | Every write of a system: the components its group slots name and its @*@
+--   resources, then the singletons it creates.
+systemWrites
+   :: [Type]  -- ^ the singletons among the elements of the result
+   -> SystemDef
+   -> ([TermWrite], [CreatedWrite])
+systemWrites singletons systemDef =
    let slots = systemSlots systemDef
-       slotTypes = splitResult (length slots) systemDef.retType.node
-       slotPath index = if length slots == 1 then [] else [index]
+       split = splitSlots singletons systemDef
+       elementCount = length (resultElements systemDef.retType.node)
+       regularCount = elementCount - length split.created
+       slotPath index = regularSlotPath (length slots) regularCount (null split.created) index
        groupOffsets = scanl (+) 0 [ length group.types | group <- systemDef.entities ]
        componentCount = last groupOffsets
-   in L.forFlat (zip3 [0 ..] slots slotTypes) $ \(index, slot, slotType) -> case slot of
+       termWrites = L.forFlat (zip3 [0 ..] slots split.slotTypes) $ \(index, slot, slotType) -> case slot of
          GroupSlot number group ->
             groupWrites (slotPath index) (groupOffsets !! (number - 1)) group slotType
          ResourceSlot position _ ->
             [TermWrite (componentCount + position) (slotPath index)]
+       createdWrites = L.forEach (zip [regularCount ..] split.created) $ \(index, resource) ->
+         CreatedWrite { resource = resource, path = if elementCount == 1 then [] else [index] }
+   in (termWrites, createdWrites)
+
+-- | Where a slot is in the result. A single slot is the whole result, or,
+--   before created singletons, the elements before them.
+regularSlotPath
+   :: Int   -- ^ the number of slots
+   -> Int   -- ^ the number of elements the slots take
+   -> Bool  -- ^ whether the system creates nothing
+   -> Int   -- ^ the slot
+   -> [Int]
+regularSlotPath slotCount regularCount createsNothing index
+   | slotCount /= 1     = [index]
+   | createsNothing     = []
+   | regularCount > 1   = []
+   | otherwise          = [index]
 
 -- | The components a group slot writes, each with its term.
 groupWrites
@@ -149,10 +190,11 @@ lowerSystemBody
    :: M.Map LocalId KirValue
    -> Type             -- ^ the result type of the body
    -> [SystemWrite]
+   -> [CreatedWrite]
    -> Match LivenessAnalyzed
    -> Lowerer [KirInstruct]
-lowerSystemBody env resultType writes match = case writes of
-   [SystemWrite binding []] -> do
+lowerSystemBody env resultType writes created match = case (writes, created) of
+   ([SystemWrite binding []], []) -> do
       targetType <- monoType resultType
       lowerMatchTo env targetType (DestBinding binding) match
    _ -> do
@@ -160,7 +202,19 @@ lowerSystemBody env resultType writes match = case writes of
       resultId <- freshKirLocalId
       matchInstrs <- lowerMatchTo env monoResultType (DestLocal resultId) match
       storeInstrs <- forM writes (storeWrite resultType (KirLocalRef resultId))
-      return (matchInstrs ++ concat storeInstrs)
+      createInstrs <- forM created (createSingleton resultType (KirLocalRef resultId))
+      return (matchInstrs ++ concat storeInstrs ++ concat createInstrs)
+
+-- | Sets the singleton to its value in the result.
+createSingleton :: Type -> KirValue -> CreatedWrite -> Lowerer [KirInstruct]
+createSingleton resultType result write = do
+   (readInstrs, value, valueType) <- readPath resultType result write.path
+   setType <- monoType valueType
+   component <- case setType of
+      TyCon qualified -> pure (KirName qualified.name.inner)
+      _               -> unreachableWith "a created singleton that is not a named type"
+   let set = KirSetSingleton { ty = setType, component = component, value = value }
+   return (readInstrs ++ [set])
 
 storeWrite :: Type -> KirValue -> SystemWrite -> Lowerer [KirInstruct]
 storeWrite resultType result write = do

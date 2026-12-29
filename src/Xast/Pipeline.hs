@@ -23,7 +23,7 @@ import System.Process
 
 import Text.Pretty.Simple (pShowNoColor)
 
-import Xast.App (App, AppScope (..), declaredSingletonTypes, declaredSystems, resolveApp)
+import Xast.App (App, AppScope (..), declaredSystems, resolveApp)
 import Xast.AST
 import Xast.Codegen.C.Pass (codegen, mainFilename)
 import Xast.Codegen.C.Pretty (debugPrograms, prettyProgram)
@@ -193,21 +193,15 @@ generateProject project analysis =
    let program = lowered analysis
    in case project.config.appConfig of
       Nothing     -> Right (generateFrom program Nothing)
-      Just config -> case resolveApp (appScope project analysis program) config of
+      Just config -> case resolveApp (appScope project analysis) config of
          Left errors -> Left (map XastAppError errors)
          Right app   -> Right (generateFrom program (Just app))
 
--- | What @[app]@ may name: the systems and the singletons of the project's modules.
-appScope :: Package -> AnalysisResult -> Lowered -> AppScope
-appScope project analysis program =
+-- | What @[app]@ may name: the systems of the project's modules.
+appScope :: Package -> AnalysisResult -> AppScope
+appScope project analysis =
    let modules = project.config.projectConfig.modules
-   in AppScope
-      { systems    = declaredSystems modules analysis.progs
-      , modules    = modules
-      , typeDefs   = program.erased.types
-      , singletons = program.erased.singletons
-      , declaredSingletons = declaredSingletonTypes modules analysis.progs
-      }
+   in AppScope { systems = declaredSystems modules analysis.progs }
 
 generateFrom :: Lowered -> Maybe App -> Generated
 generateFrom program app =

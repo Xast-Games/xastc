@@ -14,7 +14,7 @@ Each item is marked:
 A Xast program has no `fn main`. It is a set of systems, and something outside it runs them. [decided]
 
 - **A library** (`.so`): exports its systems and the pipelines they belong to. The host, such as XastGE, adds them to its scheduler as one unit. [decided]
-- **A standalone program**: `xast.toml` describes the pipelines (section 2), and the compiler generates `int main()`. It creates the world, registers the components and the systems, creates the resources and runs the pipelines until the program stops. [decided]
+- **A standalone program**: `xast.toml` describes the pipelines (section 2), and the compiler generates `int main()`. It creates the world, registers the components and the systems, and runs the pipelines until the program stops. The resources are created by the systems of a `"once"` pipeline (section 7). [decided]
 
 Both read the same description, so a program can be built either way. [proposed]
 
@@ -56,9 +56,6 @@ systems = ["CloseWindow"]
 [app.stop]
 when = "Quit"                        # the loop ends when the singleton Quit exists
 # frames = 100                       # or after a number of frames, for tests
-
-[app.resources]
-Gravity = { g = 1 }                  # singletons created at the start
 ```
 
 A pipeline:
@@ -88,9 +85,9 @@ A type of zero size has no C type, so Flecs can hold it only as a tag. Its kind 
 | Xast | Flecs | Created by | Used as |
 |---|---|---|---|
 | `@Tag type Enemy = Enemy;` | `ECS_TAG` | adding it to an entity | a marker of entities |
-| `@Singleton type Quit = Quit;` | `ECS_TAG` with the `EcsSingleton` trait | `ecs_singleton_add` (`[app.resources]` or a system) | a resource `\| Quit`, one per world |
+| `@Singleton type Quit = Quit;` | `ECS_TAG` with the `EcsSingleton` trait | a system whose result has it (section 7) | a resource `with Quit`, one per world |
 | `@Singleton @Permanent type Console = Console;` | nothing | nobody: it always exists | a resource `with *Console` that orders effects |
-| `@Singleton type Time = Time { dt : Float };` | `ECS_COMPONENT` with the `EcsSingleton` trait | `ecs_singleton_set` | a resource with data |
+| `@Singleton type Time = Time { dt : Float };` | `ECS_COMPONENT` with the `EcsSingleton` trait | a system whose result has it (section 7) | a resource with data |
 | a type with fields, no modifier | `ECS_COMPONENT` | `spawn` | a component of entities |
 
 - Both `@Tag` and `@Singleton` on one type is an error. In Flecs a singleton tag is a tag, but in Xast they are different things: a marker of many entities and the one resource of a world.
@@ -140,7 +137,21 @@ The first function is `printInt (*Console, Int) -> *Console`, an intrinsic of `S
 
 `spawn (*Commands, a) -> *Commands` creates an entity with the component `a`, or with each component of a tuple `(a, b, c)`. It is an intrinsic over `ecs_new` and `ecs_set`, so no type of a set of components is needed.
 
-## 7. Removing a resource [proposed]
+## 7. Creating and removing a resource
+
+A system creates a resource through its result: a singleton that is not taken after `with` but is in the result, after every other slot, is created, or replaced if the world has one already. There is no `[app.resources]`: a `"once"` pipeline creates what the program needs. [implemented]
+
+```
+system Setup with *Console -> (Console, Counter);
+system Setup with console = (printInt console 0, Counter { n = 10, step = 5 });
+```
+
+- The created singletons come last. A singleton is never a component of a group, and one taken after `with` has its own slot, so the trailing singletons that are not taken are the created ones.
+- A read resource (`with Counter`) cannot be returned: its slot does not exist, and it is not created either, as it is taken.
+- The system needs no term for it, so it runs whether the resource exists or not. The value is set after the system, as every change of the world inside a Flecs system is.
+- A `@Permanent` resource always exists, so returning it creates nothing.
+
+A system removes a resource through its result slot, so no type is passed as an argument. The slot of a `*R` may be `Option R`: `Some r` hands the resource back, and `None` removes it. [proposed]
 
 A system removes a resource through its result slot, so no type is passed as an argument. The slot of a `*R` may be `Option R`: `Some r` hands the resource back, and `None` removes it.
 
@@ -163,14 +174,13 @@ Without the scheduler of the host, the generated `main` runs the systems in the 
 What `xastc build` does for a project with `[app]`:
 
 - `xast_register` registers the systems in the order of `[app]`. Only a system of an `"every-frame"` pipeline gets the phase of every frame; the others get no phase, and `main` runs them itself with `ecs_run`.
-- `main.c` creates the world, calls `xast_register`, creates the resources of `[app.resources]`, runs the `"once"` pipelines, then the frames, then the `"at-exit"` pipelines, and destroys the world. Each frame writes the buffer of `stdout` out.
+- `main.c` creates the world, calls `xast_register`, runs the `"once"` pipelines, which create the resources (section 7), then the frames, then the `"at-exit"` pipelines, and destroys the world. Each frame writes the buffer of `stdout` out.
 - With `stop.frames` the loop runs that many frames; without it, until the world is asked to quit.
 - The program is `build/NAME`, after `name` of `[project]`. `--flecs DIR` (or `XAST_FLECS`) must hold `flecs.c` next to `flecs.h`; `flecs.o` is compiled again only when `flecs.c` is newer.
 - `xastc run` builds the program and runs it.
 
 `[app]` is checked against the program:
 
-- every system of the project's modules is in exactly one pipeline, and every listed system exists. A system is named alone, `Count`, or with its module, `Main.Count`, when two modules declare one;
-- a resource is a `@Singleton` type of the project with a value, not a `@Permanent` one. Every field is given, as an integer, a number or `true`/`false` by its type; a type without data takes `{}`.
+- every system of the project's modules is in exactly one pipeline, and every listed system exists. A system is named alone, `Count`, or with its module, `Main.Count`, when two modules declare one.
 
 Not supported yet: `{ fixed = N }`, `after`, `schedule`, `thread`, `workers`, `stop.when` and `{ name, after }` entries. `examples/Hello` is the first such program.

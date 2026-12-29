@@ -27,6 +27,3 @@ systems = ["Total"]
 
 [app.stop]
 frames = 3
-
-[app.resources]
-Counter = { n = 10, step = 5 }

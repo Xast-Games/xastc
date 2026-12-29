@@ -118,6 +118,7 @@ xastc dump STAGE [DIR]       print one stage: parsed, desugared, kira or c  (-m 
     - [ ] Integer overflow: abort in debug, wrap in release; `wrapping*`, `saturating*`, `checked*` in `Std.Num`; division by zero always aborts (`docs/semantics.md`, 3)
     - [x] A system loops over every entity of a table (`docs/app.md`, 4)
     - [x] A system writes its result slots: several components of its group and its `*R` resources; a system of singletons runs once, without the loop
+    - [x] A system creates or replaces a singleton it returns without taking it (`system Setup -> Counter;`, `docs/app.md`, 7)
     - [x] Registering Flecs components, tags, singletons and systems: `xast_register` (`docs/app.md`, 3)
     - [x] Running a world: the generated `main` and the pipelines of `[app]`, run in sequence (`docs/app.md`, 8)
     - [x] `@Tag` and `@Singleton` as Flecs tags and singletons, with their errors (`docs/app.md`, 3)
@@ -149,8 +150,8 @@ xastc dump STAGE [DIR]       print one stage: parsed, desugared, kira or c  (-m 
   - [ ] Dependency versions, a lock file and remote dependencies
   - [ ] Linking the C output of dependencies
   - [ ] `[native]` table: headers, include directories, libraries and `pkg-config` packages, passed to the C compiler by `build`
-  - [ ] `[app]` table: pipelines, the stop and the resources, and the generated `main` (`docs/app.md`, 2)
-    - [x] `run` as `"once"`, `"every-frame"` and `"at-exit"`, `systems` by name, `stop.frames`, resources with number and Bool fields
+  - [ ] `[app]` table: pipelines, the stop and the generated `main` (`docs/app.md`, 2)
+    - [x] `run` as `"once"`, `"every-frame"` and `"at-exit"`, `systems` by name, `stop.frames`
     - [ ] `{ fixed = N }`, `after`, `schedule`, `thread`, `workers`, `stop.when`, `{ name, after }` entries
 
 - [ ] Standard library
@@ -158,7 +159,7 @@ xastc dump STAGE [DIR]       print one stage: parsed, desugared, kira or c  (-m 
   - [ ] ECS singletons
     - [x] `Console` in `Std.Console`, with the `printInt` intrinsic
     - [ ] `FileSystem`
-    - [ ] Registering them in the world for `with *R` resources
+    - [x] Registering them in the world for `with *R` resources, created by a system
   - [ ] `Std.Alloc` intrinsics
   - [ ] Effects: a token such as `*Frame`, taken and handed back by calls with side effects, orders them (`readInt (*Console) -> (Int, *Console)`)
   - [ ] `Vec`

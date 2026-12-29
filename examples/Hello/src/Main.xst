@@ -10,10 +10,10 @@ type Counter = Counter {
    step : Int,
 };
 
---| Runs once, before the first frame.
-system Greet with *Console -> Console;
+--| Runs once, before the first frame, and creates the counter.
+system Greet with *Console -> (Console, Counter);
 system Greet with console = 
-   printInt console 0;
+   (printInt console 0, Counter { n = 10, step = 5 });
 
 --| Runs every frame.
 system Count with *Console, *Counter -> (Console, Counter);
