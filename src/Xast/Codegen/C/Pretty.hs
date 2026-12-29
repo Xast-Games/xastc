@@ -27,6 +27,7 @@ header :: Doc ann
 header = 
    "#pragma once" <> hardline <>
    "#include <stdint.h>" <> hardline <>
+   "#include <stdio.h>" <> hardline <>
    "#include <flecs.h>" <> hardline
 
 includeTypes :: Doc ann
@@ -211,8 +212,17 @@ prettyIntLit value
 -- | E.g. @"Main_Move"@, with @\\@ and @"@ escaped.
 prettyStringLit :: Text -> Doc ann
 prettyStringLit text =
-   let escaped = T.replace "\"" "\\\"" (T.replace "\\" "\\\\" text)
+   let escaped = T.concatMap escapeChar text
    in "\"" <> pretty escaped <> "\""
+
+-- | A character as it is written inside a string literal.
+escapeChar :: Char -> Text
+escapeChar = \case
+   '"'  -> "\\\""
+   '\\' -> "\\\\"
+   '\n' -> "\\n"
+   '\t' -> "\\t"
+   char -> T.singleton char
 
 prettyExpr :: CExpr -> Doc ann
 prettyExpr = \case

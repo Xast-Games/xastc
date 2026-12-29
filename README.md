@@ -143,7 +143,7 @@ xastc dump STAGE [DIR]       print one stage: parsed, desugared, kira or c  (-m 
 - [ ] Standard library
   - [x] `Prelude`, `Bool`, `Char`, `Num`, `Ops`, `Option`, `Result`, `String`, `Error`, `Function`, `Trace`
   - [ ] ECS singletons
-    - [ ] `Console`
+    - [x] `Console` in `Std.Console`, with the `printInt` intrinsic
     - [ ] `FileSystem`
     - [ ] Registering them in the world for `| *R` resources
   - [ ] `Std.Alloc` intrinsics

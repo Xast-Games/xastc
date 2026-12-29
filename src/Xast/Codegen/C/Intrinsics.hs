@@ -43,7 +43,21 @@ intrinsicBodies = M.fromList
    , (Ident "opOr",         binary (logical Or))
    , (Ident "opNeg",        unary negation)
    , (Ident "opNot",        unary logicalNot)
+   , (Ident "printInt",     printInt)
    ]
+
+-- | Prints a number and a new line. The console parameter is zero-sized,
+--   so only the number is left.
+printInt :: IntrinsicBody
+printInt site = case site.params of
+   [number] -> [CExprStmt (callPrintf "%d\n" number)]
+   _        -> unreachableWith "printInt without one number parameter"
+
+callPrintf :: Text -> CExpr -> CExpr
+callPrintf format value = CInvoke
+   { callee    = CVar "printf"
+   , arguments = [CExprArg (CStringLit format), CExprArg value]
+   }
 
 -- | Two parameters; the body returns one expression.
 binary :: (IntrinsicSite -> CExpr -> CExpr -> CExpr) -> IntrinsicBody

@@ -1055,6 +1055,36 @@ systemSignatureTests = TestList
 
    , named "slot of a written resource with another type" $ assertRejected isInvalidResourceSlot $ inModule $ ecsTypes ++
       [ "system Move #(Pos) | *Console -> ((), Pos);" ]
+
+   , named "a system prints through the console of another module" $ assertAnalyzes
+      [ consoleModule
+      , moduleSource
+         [ "module B exports *", "use A *"
+         , "system Print | *Console -> Console;"
+         , "system Print | console = printInt console 1;"
+         ]
+      ]
+
+   , named "a system cannot forge the console of another module" $ assertRejected isUndefinedCon
+      [ consoleModule
+      , moduleSource
+         [ "module B exports *", "use A *"
+         , "system Forge | *Console -> Console;"
+         , "system Forge | console = Console;"
+         ]
+      ]
+   ]
+
+-- | A module that exports a permanent console without its constructor, as Std.Console does.
+consoleModule :: Text
+consoleModule = moduleSource
+   [ "module A exports { Int, Console, printInt }"
+   , "@Pod extern type Int;"
+   , "@Singleton"
+   , "@Permanent"
+   , "type Console = Console;"
+   , "@Intrinsic"
+   , "extern fn printInt (*Console, Int) -> *Console;"
    ]
 
 -- Helpers -------------------------------------------------------------------

@@ -18,6 +18,7 @@ tests :: Test
 tests = TestList
    [ TestLabel "Systems" systemTests
    , TestLabel "Registration" registrationTests
+   , TestLabel "Intrinsics" intrinsicTests
    , TestLabel "an integer is printed as is" $ TestCase $
       assertPrints (CIntLit 42) "42"
 
@@ -147,6 +148,40 @@ registrationTests = TestList
    , TestLabel "the registration includes the modules of its systems" $ TestCase $
       assertRegistrationHas "#include \"src/T.h\""
    ]
+
+intrinsicTests :: Test
+intrinsicTests = TestList
+   [ TestLabel "printInt takes the number only, as the console is zero-sized" $ TestCase $ do
+      types <- generatedFile "xast_types.h" printingDeclarations
+      assertHas types "static inline void T_printInt(int32_t _a0) {"
+      assertHas types "printf(\"%d\\n\", _a0);"
+
+   , TestLabel "a call of printInt passes the number only" $ TestCase $ do
+      source <- sourceOf printingDeclarations
+      assertHas source "T_printInt(t1);"
+
+   , TestLabel "a string literal escapes quotes, backslashes and new lines" $ TestCase $
+      assertPrints (CStringLit "a\"b\\c\n") "\"a\\\"b\\\\c\\n\""
+   ]
+
+-- | A system that prints a field of a singleton through a permanent console.
+printingDeclarations :: [Text]
+printingDeclarations =
+   [ "@Singleton"
+   , "@Permanent"
+   , "type Console = Console;"
+   , "@Singleton"
+   , "@Pod"
+   , "type Counter = Counter { n : Int };"
+   , "@Intrinsic"
+   , "extern fn printInt (*Console, Int) -> *Console;"
+   , "system Print | *Console, Counter -> Console;"
+   , "system Print | console counter = printInt console counter.n;"
+   ]
+
+assertHas :: Text -> Text -> Assertion
+assertHas source expected =
+   assertBool ("no `" <> T.unpack expected <> "` in\n" <> T.unpack source) (expected `T.isInfixOf` source)
 
 -- | A component, a tag, and singletons with and without data.
 registeredDeclarations :: [Text]

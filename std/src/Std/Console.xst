@@ -1,0 +1,12 @@
+module Std.Console exports { Console, printInt }
+
+use Std.Num { Int }
+
+--| The program's standard output. It has no constructor outside this module.
+@Singleton 
+@Permanent
+type Console = Console;
+
+--| Prints a number and a new line.
+@Intrinsic
+extern fn printInt (*Console, Int) -> *Console;

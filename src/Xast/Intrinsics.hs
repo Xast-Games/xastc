@@ -29,4 +29,5 @@ intrinsicArities = M.fromList
    , (Ident "opOr",         2)
    , (Ident "opNeg",        1)
    , (Ident "opNot",        1)
+   , (Ident "printInt",     2)
    ]

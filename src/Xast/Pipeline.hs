@@ -27,7 +27,7 @@ import Xast.Codegen.C.Pretty (debugPrograms, prettyProgram)
 import Xast.Codegen.C.Types (CProgram (..))
 import Xast.Error.Pretty (Messages (..), MessageFormat (..), Status (..), ToDiagnostic (toDiagnostic), emit, finish, newMessages, printWarnings)
 import Xast.Error.Types (XastError (..))
-import Xast.Lowerer.EraseZero (eraseZeroSized, EraseResult (..))
+import Xast.Lowerer.EraseZero (eraseZeroSized, eraseIntrinsic, EraseResult (..))
 import Xast.Lowerer.Pass (lowerPrograms)
 import Xast.Lowerer.Types (Kira (..))
 import Xast.Package (loadPackages, modulePackages, parsePackage, preludeImport)
@@ -146,7 +146,8 @@ generate :: AnalysisResult -> Generated
 generate analysis =
    let (lowered, typeDefs, intrinsicDefs) = lowerPrograms analysis
        erased = eraseZeroSized lowered typeDefs
-       programs = codegen erased.programs erased.types erased.ecsTags erased.singletons intrinsicDefs
+       intrinsics = map (eraseIntrinsic typeDefs) intrinsicDefs
+       programs = codegen erased.programs erased.types erased.ecsTags erased.singletons intrinsics
    in Generated { kira = erased.programs, programs = programs }
 
 -- | Every module outside Std implicitly imports Std.Prelude.

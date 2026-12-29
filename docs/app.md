@@ -96,7 +96,7 @@ A type of zero size has no C type, so Flecs can hold it only as a tag. Its kind 
 - Both `@Tag` and `@Singleton` on one type is an error. In Flecs a singleton tag is a tag, but in Xast they are different things: a marker of many entities and the one resource of a world.
 - A zero-sized type used as a component or a resource without either modifier is an error, with the hint: add `@Tag` for a marker of entities, or `@Singleton` for a resource.
 - `@Permanent` marks a resource that is never removed, such as `Console` and `Commands`. It is allowed only on a zero-sized `@Singleton`; on a type with fields, or without `@Singleton`, it is an error. Such a value has no bytes, so nothing creates it, in a standalone program or in a library: the query of a system gets no term for it, and the type exists only for the compiler, which orders the systems by it. A library still exports which of its systems write it, so that the host does not run them together. [decided]
-- A resource that only Std may create, such as `Console`, is exported without its constructor (`exports { Console, printInt }`), so another module cannot forge it by writing `Console`. [decided]
+- A resource that only Std may create, such as `Console`, is exported without its constructor (`exports { Console, printInt }`), so another module cannot forge it by writing `Console`. [implemented in `Std.Console`]
 - A singleton used as a component of an entity is an error. Flecs 4.1 rejects it too, at run time: the `EcsSingleton` trait allows a singleton only on itself (`CONSTRAINT_VIOLATED`).
 
 A system names a singleton in its query as an ordinary term. The trait makes Flecs match it on the singleton entity; the `$` syntax of older versions is removed in Flecs 4.1. A tag has no data, so the system reads no field for it: the term only requires the resource to exist.
@@ -134,7 +134,7 @@ The result writes its slots: one write goes straight to its binding; otherwise t
 
 `print` functions take `*Console` and hand it back, so they never run in parallel and keep their order. `Console` is a `@Permanent` singleton (section 3): it orders the effects, and the text goes to the buffer of `stdout`. The generated `main` makes that buffer large (`setvbuf`) and flushes it once at the end of each frame, so a frame waits for the terminal at most once. A thread of the host that writes the buffer out would remove that wait too, without a change in Xast.
 
-The first function is `printInt (*Console, Int) -> *Console`; `print` with a `String` needs string literals.
+The first function is `printInt (*Console, Int) -> *Console`, an intrinsic of `Std.Console`: the console has no bytes, so only the number is passed. [implemented] `print` with a `String` needs string literals; the large buffer and the flush per frame come with the generated `main`.
 
 ## 6. Spawning entities [proposed]
 

@@ -7,6 +7,7 @@ modules = [
     "Std.Bool",
     "Std.BoolUtils",
     "Std.Char",
+    "Std.Console",
     "Std.Error",
     "Std.Function",
     "Std.Num",

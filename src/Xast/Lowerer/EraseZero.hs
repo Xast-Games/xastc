@@ -53,6 +53,20 @@ eraseZeroSized kira typeDefs =
       , singletons = singletons
       }
 
+-- | Drops the zero-sized parameters of an intrinsic instance, as calls drop
+--   their arguments, and turns a zero-sized result into unit.
+eraseIntrinsic :: [KirTypeDef] -> KirIntrinsicDef -> KirIntrinsicDef
+eraseIntrinsic typeDefs instance' =
+   let zstNames = zstSet typeDefs
+       keptParams = instance'.params |> filter (not . isZeroSized zstNames)
+       resultType = if isZeroSized zstNames instance'.retTy then TyTuple [] else instance'.retTy
+   in KirIntrinsicDef
+      { name      = instance'.name
+      , intrinsic = instance'.intrinsic
+      , params    = keptParams
+      , retTy     = resultType
+      }
+
 -- | What the erasure of one function did to its signature.
 data ErasedSignature = ErasedSignature
    { keepParams   :: [Bool]  -- ^ one flag per original parameter, False = dropped
