@@ -412,6 +412,15 @@ systemTests = TestList
       assertEqual "sources" ["singleton"] (map (sourceName . (.bindSrc)) system.bindings)
       assertEqual "written bindings" [0] (writtenBindings system)
 
+   , named "a permanent resource has no binding" $ do
+      system <- lowerSystem
+         [ "@Singleton @Permanent type Out = Out;"
+         , "system Print #(Pos) | *Out, Gravity -> (Pos, Out);"
+         , "system Print pos | out gravity = (pos, out);"
+         ] "T_Print"
+      assertEqual "sources" ["entity", "singleton"] (map (sourceName . (.bindSrc)) system.bindings)
+      assertEqual "written bindings" [0] (writtenBindings system)
+
    , named "a system that writes nothing" $ do
       system <- lowerSystem ["system Look #(Pos) | Gravity -> ();", "system Look pos | gravity = ();"] "T_Look"
       assertEqual "written bindings" [] (writtenBindings system)

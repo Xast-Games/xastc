@@ -295,6 +295,18 @@ instance ToDiagnostic ModifierError where
 
       in diagnosticOf report
 
+   toDiagnostic (SEPermanentNotSingleton loc typeName) =
+      modifierReport loc
+         ("Type " <> show (blue (show typeName)) <> " is @Permanent but not a @Singleton")
+         "Only a resource of the world can be permanent"
+         (Just ("Write `@Singleton @Permanent type " <> show typeName <> " = " <> show typeName <> ";`"))
+
+   toDiagnostic (SEPermanentWithData loc typeName) =
+      modifierReport loc
+         ("Type " <> show (blue (show typeName)) <> " cannot be @Permanent, because it has data")
+         "A permanent resource has no data, so nothing has to create it"
+         (Just ("A permanent resource has no type parameters and a single constructor without fields, e.g. `@Singleton @Permanent type " <> show typeName <> " = " <> show typeName <> ";`"))
+
    toDiagnostic (SEPodWithDrop loc typeName) =
       modifierReport loc
          ("Type " <> show (blue (show typeName)) <> " cannot be both @Pod and @Drop")

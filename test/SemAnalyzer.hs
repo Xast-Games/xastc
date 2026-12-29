@@ -143,6 +143,15 @@ declarationTests = TestList
 
    , named "tag type with several constructors" $ assertRejected isInvalidTagType $ inModule
       [ "@Tag type Marker = A | B;" ]
+
+   , named "permanent singleton" $ assertAnalyzes $ inModule
+      [ "@Singleton @Permanent type Console = Console;" ]
+
+   , named "permanent type that is not a singleton" $ assertRejected isPermanentNotSingleton $ inModule
+      [ "@Permanent type Console = Console;" ]
+
+   , named "permanent singleton with data" $ assertRejected isPermanentWithData $ inModule
+      [ "@Singleton @Permanent type Time = Time Int;" ]
    ]
 
 importTests :: Test
@@ -1338,6 +1347,10 @@ isTypeRedeclaration = \case { SERedeclarationError (SETypeRedeclaration {}) -> T
 isFnRedeclaration = \case { SERedeclarationError (SEFnRedeclaration {}) -> True; _ -> False }
 isExternFnRedeclaration = \case { SERedeclarationError (SEExternFnRedeclaration {}) -> True; _ -> False }
 isExternTypeRedeclaration = \case { SERedeclarationError (SEExternTypeRedeclaration {}) -> True; _ -> False }
+
+isPermanentNotSingleton, isPermanentWithData :: SemError -> Bool
+isPermanentNotSingleton = \case { SEModifierError (SEPermanentNotSingleton {}) -> True; _ -> False }
+isPermanentWithData = \case { SEModifierError (SEPermanentWithData {}) -> True; _ -> False }
 
 isInvalidTagType :: SemError -> Bool
 isInvalidTagType = \case { SEModifierError (SEInvalidTagType {}) -> True; _ -> False }

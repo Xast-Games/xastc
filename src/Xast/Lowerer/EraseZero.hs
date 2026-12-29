@@ -39,9 +39,10 @@ eraseZeroSized kira typeDefs =
                }
        tags = zeroTypeDefs
          |> filter (\typeDef -> isTag typeDef || isSingleton typeDef)
+         |> filter (not . isPermanent)
          |> map (.name)
        singletons = typeDefs
-         |> filter isSingleton
+         |> filter (\typeDef -> isSingleton typeDef && not (isPermanent typeDef))
          |> map (.name)
        erasedKira = L.forEach kira (eraseProgram context)
 

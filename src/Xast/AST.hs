@@ -45,6 +45,7 @@ displayModifier = \case
    ModLabel _              -> "@Label"
    ModParallel             -> "@Parallel"
    ModSingleton            -> "@Singleton"
+   ModPermanent            -> "@Permanent"
    ModCopyable _           -> "@Copyable"
    ModPod                  -> "@Pod"
    ModDrop _               -> "@Drop"
@@ -63,6 +64,7 @@ data Modifier
    | ModLabel Ident
    | ModParallel
    | ModSingleton
+   | ModPermanent                      -- ^ a zero-sized singleton that always exists and is never removed
    | ModCopyable (Maybe FunctionName)  -- ^ with the function that copies it, e.g. @\@Copyable(cloneVec)@
    | ModPod                            -- ^ copied bit by bit
    | ModDrop FunctionName              -- ^ the function called at the last use, e.g. @\@Drop(dropVec)@
@@ -92,6 +94,7 @@ modifierTargets = \case
    ModLabel _              -> [OnSystem]
    ModParallel             -> [OnSystem]
    ModSingleton            -> [OnType]
+   ModPermanent            -> [OnType]
    ModCopyable _           -> [OnType, OnExternType]
    ModPod                  -> [OnType, OnExternType]
    ModDrop _               -> [OnType, OnExternType]

@@ -143,6 +143,14 @@ data ModifierError
       { location :: Location
       , typeName :: TypeName
       }
+   | SEPermanentNotSingleton
+      { location :: Location
+      , typeName :: TypeName
+      }
+   | SEPermanentWithData
+      { location :: Location
+      , typeName :: TypeName
+      }
    | SEUnknownIntrinsic
       { location :: Location
       , name     :: FunctionName  -- ^ not defined by the compiler

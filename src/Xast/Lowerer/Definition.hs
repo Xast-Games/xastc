@@ -7,8 +7,9 @@ import qualified Data.Set as S
 import qualified Xast.Utils.List as L
 
 import Control.Monad (forM, when)
+import Control.Monad.State (gets)
 
-import Data.List (elemIndex)
+import Data.List (elemIndex, mapAccumL)
 import Data.Maybe (fromMaybe)
 
 import Xast.AST
@@ -28,17 +29,22 @@ lowerSystem module' systemDef impl = do
    when (length systemDef.entities > 1) $
       todoAt__ impl.location.pos "systems over several query groups"
 
-   let writes = systemWrites systemDef
+   -- a @Permanent resource has no term, so it gets no binding
+   let terms = systemTerms systemDef
+   permanentTerms <- forM terms (isPermanentType . snd)
+   let termBindings = numberBindings permanentTerms
+       writes = L.forMaybe (systemWrites systemDef) (bindingWrite termBindings)
        writtenIds = S.fromList (map (.binding) writes)
-   bindings <- forM (zip (map KirBindingId [0 ..]) (systemTerms systemDef)) (lowerBinding writtenIds)
+       boundTerms = [ (bindingId, term) | (Just bindingId, term) <- zip termBindings terms ]
+   bindings <- forM boundTerms (lowerBinding writtenIds)
 
    -- the parameters of the implementation are the terms, in the same order
    let entityPatterns = L.forFlat impl.entities $ \(EntityPattern entityBindings) ->
          map (.pat) entityBindings
        resourcePatterns = fromMaybe [] impl.with
        env = M.fromList
-         [ (localId, KirBindingRef bindingId)
-         | (bindingId, pattern') <- zip (map KirBindingId [0 ..]) (entityPatterns ++ resourcePatterns)
+         [ (localId, maybe KirUnit KirBindingRef termBinding)
+         | (termBinding, pattern') <- zip termBindings (entityPatterns ++ resourcePatterns)
          , Just (ResLocal localId) <- [(patAnnotation pattern').res]
          ]
 
@@ -52,12 +58,43 @@ lowerSystem module' systemDef impl = do
 
    return KirSystem {..}
 
+-- | A term the result of a system writes, and where its value is in the result.
+data TermWrite = TermWrite
+   { term :: Int    -- ^ the position of the term in the query
+   , path :: [Int]  -- ^ tuple elements from the result to the value; empty for the whole result
+   }
+   deriving Show
+
 -- | A binding the result of a system writes, and where its value is in the result.
 data SystemWrite = SystemWrite
    { binding :: KirBindingId
-   , path    :: [Int]  -- ^ tuple elements from the result to the value; empty for the whole result
+   , path    :: [Int]
    }
    deriving Show
+
+-- | The binding of each term, numbered without the terms that have none.
+numberBindings
+   :: [Bool]  -- ^ for each term, whether it has no binding
+   -> [Maybe KirBindingId]
+numberBindings unbound =
+   let step next isUnbound
+         | isUnbound = (next, Nothing)
+         | otherwise = (next + 1, Just (KirBindingId next))
+   in snd (mapAccumL step 0 unbound)
+
+-- | The write of a term with a binding; a term without one has nothing to store.
+bindingWrite :: [Maybe KirBindingId] -> TermWrite -> Maybe SystemWrite
+bindingWrite termBindings write = do
+   bindingId <- termBindings !! write.term
+   Just SystemWrite { binding = bindingId, path = write.path }
+
+-- | A type declared @Permanent, which always exists and has no term in a query.
+isPermanentType :: Type -> Lowerer Bool
+isPermanentType termType = case termType of
+   TyCon qualified -> do
+      template <- gets (M.lookup qualified . (.typeTmpls))
+      return (maybe False (\typeDef -> ModPermanent `elem` typeDef.modifiers) template)
+   _ -> pure False
 
 -- | The terms of a system's query, in order: the components of each group, then the resources.
 systemTerms :: SystemDef -> [(KirBindingSrc, Type)]
@@ -78,7 +115,7 @@ lowerBinding writtenIds (bindingId, (source, termType)) = do
    return KirBinding { bindType = bindingType, bindSrc = source, bindAccess = access, component = component }
 
 -- | Every write of a system: the components its group slots name, then its @*@ resources.
-systemWrites :: SystemDef -> [SystemWrite]
+systemWrites :: SystemDef -> [TermWrite]
 systemWrites systemDef =
    let slots = systemSlots systemDef
        slotTypes = splitResult (length slots) systemDef.retType.node
@@ -89,22 +126,22 @@ systemWrites systemDef =
          GroupSlot number group ->
             groupWrites (slotPath index) (groupOffsets !! (number - 1)) group slotType
          ResourceSlot position _ ->
-            [SystemWrite (KirBindingId (componentCount + position)) (slotPath index)]
+            [TermWrite (componentCount + position) (slotPath index)]
 
--- | The components a group slot writes, each with the binding of its term.
+-- | The components a group slot writes, each with its term.
 groupWrites
    :: [Int]          -- ^ the path to the slot
-   -> Int            -- ^ the binding of the first component of the group
+   -> Int            -- ^ the term of the first component of the group
    -> QueriedEntity
    -> Type           -- ^ the type of the slot
-   -> [SystemWrite]
-groupWrites slotPath firstBinding group slotType =
+   -> [TermWrite]
+groupWrites slotPath firstTerm group slotType =
    let components = slotComponents slotType
        queried = map (.node) group.types
        elementPath element = if length components == 1 then slotPath else slotPath ++ [element]
    in L.forMaybe (zip [0 ..] components) $ \(element, component) -> do
          position <- elemIndex component queried
-         Just (SystemWrite (KirBindingId (firstBinding + position)) (elementPath element))
+         Just (TermWrite (firstTerm + position) (elementPath element))
 
 -- | A result that is one write goes straight to its binding; any other is
 --   computed first, then each written value is read out of it and stored.

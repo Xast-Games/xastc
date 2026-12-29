@@ -102,6 +102,7 @@ declareType :: Ident -> TypeDef -> SemAnalyzer ()
 declareType ident typeDef@(TypeDef loc modifiers _ generics ctors) = do
    checkTagType typeDef
    checkTagSingleton typeDef
+   checkPermanent typeDef
 
    QualifiedName currentModule _ <- qualify ident
    let owner = QualifiedIdent { moduleName = Just currentModule, name = ident }
@@ -143,6 +144,15 @@ checkTagSingleton :: TypeDef -> SemAnalyzer ()
 checkTagSingleton typeDef =
    when (ModTag `elem` typeDef.modifiers && ModSingleton `elem` typeDef.modifiers) $
       errSem (SETagSingletonConflict typeDef.location typeDef.name)
+
+-- | A @Permanent type is a zero-sized singleton: it always exists, so nothing creates it.
+checkPermanent :: TypeDef -> SemAnalyzer ()
+checkPermanent typeDef =
+   when (ModPermanent `elem` typeDef.modifiers) $ do
+      unless (ModSingleton `elem` typeDef.modifiers) $
+         errSem (SEPermanentNotSingleton typeDef.location typeDef.name)
+      unless (isPlainMarker typeDef) $
+         errSem (SEPermanentWithData typeDef.location typeDef.name)
 
 -- | @'@ is only for the unique variant of a function, as its last character: @map'@.
 warnMisplacedPrime :: Location -> Ident -> SemAnalyzer ()

@@ -101,7 +101,7 @@ A type of zero size has no C type, so Flecs can hold it only as a tag. Its kind 
 
 A system names a singleton in its query as an ordinary term. The trait makes Flecs match it on the singleton entity; the `$` syntax of older versions is removed in Flecs 4.1. A tag has no data, so the system reads no field for it: the term only requires the resource to exist.
 
-The checks of the modifiers and of system signatures are implemented (`SemAnalyzer/Declare.hs`, `SemAnalyzer/Systems.hs`), and so is the registration below; `@Permanent` is not parsed.
+The checks of the modifiers and of system signatures are implemented (`SemAnalyzer/Declare.hs`, `SemAnalyzer/Systems.hs`), and so is the registration below. `@Permanent` is implemented too: its check is in `SemAnalyzer/Declare.hs`, and its resource gets no binding in the lowering, so the system has no term for it and the registration declares nothing for it.
 
 **Registration** [implemented]. The compiler writes `xast_register.h` with one function, `void xast_register(ecs_world_t* world)`, which the host or the generated `main` calls once:
 

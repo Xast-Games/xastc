@@ -147,6 +147,10 @@ isTag typeDef = typeDef.mods
 isSingleton :: KirTypeDef -> Bool
 isSingleton typeDef = ModSingleton `elem` typeDef.mods
 
+-- | A @Permanent singleton exists only for the compiler: the ECS has nothing for it.
+isPermanent :: KirTypeDef -> Bool
+isPermanent typeDef = ModPermanent `elem` typeDef.mods
+
 isUnitStruct :: KirTypeDef -> Bool
 isUnitStruct td = case td.ctors of
    [single] -> null single.fields

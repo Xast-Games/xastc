@@ -134,6 +134,16 @@ registrationTests = TestList
    , TestLabel "a system runs every frame" $ TestCase $
       assertRegistrationHas ".name = \"T_Fall\", .add = ecs_ids(ecs_dependson(EcsOnUpdate))"
 
+   , TestLabel "a permanent resource is not registered and has no term" $ TestCase $ do
+      source <- generatedFile "xast_register.h"
+         [ "@Pod type Pos = Pos { x : Int };"
+         , "@Singleton @Permanent type Out = Out;"
+         , "system Print #(Pos) | *Out -> (Pos, Out);"
+         , "system Print pos | out = (pos, out);"
+         ]
+      assertBool "Out in the registration" (not ("T_Out" `T.isInfixOf` source))
+      assertBool "Pos is not a term" (".query.terms = { { .id = ecs_id(T_Pos) } }" `T.isInfixOf` T.unwords (T.words source))
+
    , TestLabel "the registration includes the modules of its systems" $ TestCase $
       assertRegistrationHas "#include \"src/T.h\""
    ]
