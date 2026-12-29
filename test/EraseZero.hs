@@ -184,6 +184,7 @@ matchErasedResultTest = TestCase $ do
          , fallback   = Nothing
          , dest       = DestLocal (KirLocalId 3)
          , exhaustive = True
+         , origin     = Nothing
          }
    let original = functionOf "m" [paramOf "n" intType] unitType
          [matchOn unitType branchOf]
@@ -209,6 +210,7 @@ matchErasedScrutineeTest = TestCase $ do
             , fallback   = Nothing
             , dest       = DestLocal (KirLocalId 4)
             , exhaustive = True
+            , origin     = Nothing
             }
          ]
          (KirReturn (Just (KirLocalRef (KirLocalId 4))))

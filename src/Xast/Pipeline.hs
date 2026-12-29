@@ -53,6 +53,19 @@ data BuildOptions = BuildOptions
    , outputDirectory :: Maybe FilePath  -- ^ @-o@, otherwise @<project>/build@
    , compiler        :: Maybe String    -- ^ checks the generated C; @Nothing@ for @--no-cc@
    , flecsDirectory  :: Maybe FilePath  -- ^ @--flecs@, otherwise @XAST_FLECS@
+   , mode            :: BuildMode       -- ^ @--release@, otherwise a debug build
+   }
+
+-- | How the program is compiled.
+data BuildMode
+   = Debug    -- ^ the checks stay, and a debugger sees the code
+   | Release  -- ^ optimized, without the checks
+   deriving (Eq, Show)
+
+-- | @xastc flecs@: where Flecs is and what compiles it.
+data FlecsOptions = FlecsOptions
+   { compiler       :: String          -- ^ @--cc@
+   , flecsDirectory :: Maybe FilePath  -- ^ @--flecs@, otherwise @XAST_FLECS@, otherwise the installed one
    }
 
 -- | A stage of the compiler to print.
@@ -88,7 +101,7 @@ runBuild options = report options.project.messageFormat "Compilation" $ \message
    forM_ options.compiler $ \compiler -> do
       checkGeneratedCode compiler options.flecsDirectory outputDirectory generated.programs
       when (isJust project.config.appConfig) $
-         linkProgram compiler options.flecsDirectory outputDirectory (programName project)
+         linkProgram compiler options.mode options.flecsDirectory outputDirectory (programName project)
    return analysis.warningsCount
 
 -- | @xastc run@: builds the program of @[app]@ and runs it.
@@ -101,6 +114,15 @@ runRun options = runBuild options >>= \case
          rawSystem program []
       Left _ -> pure (ExitFailure 1)
    failure -> pure failure
+
+-- | @xastc flecs@: compiles Flecs next to its @flecs.c@ for both modes, so
+--   that programs are linked with it without compiling it. The install scripts run it.
+runFlecs :: FlecsOptions -> IO ExitCode
+runFlecs options = report TextMessages "Flecs" $ \_ -> do
+   (flecsDirectory, flecsSource) <- locateFlecs options.flecsDirectory
+   forM_ [Debug, Release] $ \mode ->
+      compileFlecs options.compiler mode flecsSource (flecsDirectory </> flecsObjectName mode)
+   return 0
 
 -- | @-o@, otherwise @<project>/build@.
 buildDirectory :: BuildOptions -> FilePath
@@ -249,28 +271,87 @@ checkGeneratedCode compiler flecsOption outputDirectory programs = do
          unless (exitCode == ExitSuccess) $
             throwError [XastGeneratedCodeRejected compiler outputDirectory]
 
--- | Links @main.c@ with Flecs into the program. Flecs is compiled once into
---   @flecs.o@ of the output directory, and again only when @flecs.c@ is newer.
+-- | Links @main.c@ with Flecs into the program. Flecs is compiled once per
+--   mode into the output directory, and again only when @flecs.c@ is newer.
 linkProgram
    :: String          -- ^ the C compiler
+   -> BuildMode
    -> Maybe FilePath  -- ^ @--flecs@
    -> FilePath        -- ^ the output directory
    -> FilePath        -- ^ the program's name
    -> ExceptT [XastError] IO ()
-linkProgram compiler flecsOption outputDirectory name = do
+linkProgram compiler mode flecsOption outputDirectory name = do
+   (flecsDirectory, flecsSource) <- locateFlecs flecsOption
+   flecsObject <- flecsObjectFor compiler mode flecsDirectory flecsSource outputDirectory
+   let program = outputDirectory </> name
+   let sources = [outputDirectory </> mainFilename, flecsObject]
+   let includes = ["-I" <> outputDirectory, "-I" <> flecsDirectory]
+   runCompiler compiler (programFlags mode ++ includes ++ sources ++ ["-o", program] ++ systemLibraries) program
+
+-- | The directory of Flecs and its @flecs.c@.
+locateFlecs :: Maybe FilePath -> ExceptT [XastError] IO (FilePath, FilePath)
+locateFlecs flecsOption = do
    flecsDirectory <- liftIO (findFlecs flecsOption) >>= maybe (throwError [XastFlecsNotFound]) pure
    let flecsSource = flecsDirectory </> "flecs.c"
    sourceExists <- liftIO (doesFileExist flecsSource)
    unless sourceExists $
       throwError [XastFlecsSourceNotFound flecsDirectory]
-   let flecsObject = outputDirectory </> "flecs.o"
-   stale <- liftIO (isOlderThan flecsObject flecsSource)
-   when stale $
-      runCompiler compiler ["-c", "-O2", flecsSource, "-o", flecsObject] flecsObject
-   let program = outputDirectory </> name
-   let sources = [outputDirectory </> mainFilename, flecsObject]
-   let includes = ["-I" <> outputDirectory, "-I" <> flecsDirectory]
-   runCompiler compiler (["-O2"] ++ includes ++ sources ++ ["-o", program] ++ systemLibraries) program
+   return (flecsDirectory, flecsSource)
+
+-- | The object @xastc flecs@ compiled next to @flecs.c@, when it is not older
+--   than it. Otherwise Flecs is compiled into the output directory, and again
+--   only when @flecs.c@ is newer.
+flecsObjectFor
+   :: String    -- ^ the C compiler
+   -> BuildMode
+   -> FilePath  -- ^ the directory of Flecs
+   -> FilePath  -- ^ its @flecs.c@
+   -> FilePath  -- ^ the output directory
+   -> ExceptT [XastError] IO FilePath
+flecsObjectFor compiler mode flecsDirectory flecsSource outputDirectory = do
+   let prebuilt = flecsDirectory </> flecsObjectName mode
+       local = outputDirectory </> flecsObjectName mode
+   prebuiltStale <- liftIO (isOlderThan prebuilt flecsSource)
+   localStale <- liftIO (isOlderThan local flecsSource)
+   when (prebuiltStale && localStale) $
+      compileFlecs compiler mode flecsSource local
+   return (if prebuiltStale then local else prebuilt)
+
+-- | Compiles Flecs, saying so, as it takes a while.
+compileFlecs
+   :: String    -- ^ the C compiler
+   -> BuildMode
+   -> FilePath  -- ^ @flecs.c@
+   -> FilePath  -- ^ the object
+   -> ExceptT [XastError] IO ()
+compileFlecs compiler mode flecsSource object = do
+   liftIO $ hPutStrLn stderr ("Compiling Flecs (" <> modeName mode <> ") into " <> object)
+   runCompiler compiler (["-c"] ++ flecsFlags mode ++ [flecsSource, "-o", object]) object
+
+-- | E.g. @debug@.
+modeName :: BuildMode -> String
+modeName = \case
+   Debug   -> "debug"
+   Release -> "release"
+
+-- | The flags of the program: a debug build keeps the checks and the debug information.
+programFlags :: BuildMode -> [String]
+programFlags = \case
+   Debug   -> ["-O1", "-g"]
+   Release -> ["-O2", "-DNDEBUG"]
+
+-- | Flecs is always optimized. Its structures depend on @NDEBUG@, so it is
+--   compiled with the same @NDEBUG@ as the program.
+flecsFlags :: BuildMode -> [String]
+flecsFlags = \case
+   Debug   -> ["-O2"]
+   Release -> ["-O2", "-DNDEBUG"]
+
+-- | E.g. @flecs-debug.o@.
+flecsObjectName :: BuildMode -> FilePath
+flecsObjectName = \case
+   Debug   -> "flecs-debug.o"
+   Release -> "flecs-release.o"
 
 -- | Whether a file is missing or older than the file it is made from.
 isOlderThan :: FilePath -> FilePath -> IO Bool

@@ -264,6 +264,7 @@ data KirInstruct
       , fallback   :: Maybe KirBranch
       , dest       :: KirDest
       , exhaustive :: Bool
+      , origin     :: Maybe Location  -- ^ the match in the source; @Nothing@ for one the compiler builds, which every value takes
       }
    deriving Show
 

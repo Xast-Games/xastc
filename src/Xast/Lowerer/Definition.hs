@@ -58,7 +58,8 @@ lowerSystem module' systemDef impl = do
    match <- case impl.body of
       ExpMatch _ bodyMatch -> pure bodyMatch
       _ -> unreachableWith "a system body is not a `match`"
-   bodyInstrs <- lowerSystemBody env (exprAnnotation impl.body).ty writes created match
+   let bodyInfo = exprAnnotation impl.body
+   bodyInstrs <- lowerSystemBody env bodyInfo.location bodyInfo.ty writes created match
    layouts <- writtenLayouts writtenIds boundTerms
 
    let name = KirName (namespacedName module' impl.name)
@@ -223,19 +224,20 @@ groupWrites slotPath firstTerm group slotType =
 --   computed first, then each written value is read out of it and stored.
 lowerSystemBody
    :: M.Map LocalId KirValue
+   -> Location         -- ^ where the body is written
    -> Type             -- ^ the result type of the body
    -> [SystemWrite]
    -> [CreatedWrite]
    -> Match LivenessAnalyzed
    -> Lowerer [KirInstruct]
-lowerSystemBody env resultType writes created match = case (writes, created) of
+lowerSystemBody env location resultType writes created match = case (writes, created) of
    ([SystemWrite binding [] False], []) -> do
       targetType <- monoType resultType
-      lowerMatchTo env targetType (DestBinding binding) match
+      lowerMatchTo env location targetType (DestBinding binding) match
    _ -> do
       monoResultType <- monoType resultType
       resultId <- freshKirLocalId
-      matchInstrs <- lowerMatchTo env monoResultType (DestLocal resultId) match
+      matchInstrs <- lowerMatchTo env location monoResultType (DestLocal resultId) match
       storeInstrs <- forM writes (storeWrite resultType (KirLocalRef resultId))
       createInstrs <- forM created (createResource resultType (KirLocalRef resultId))
       return (matchInstrs ++ concat storeInstrs ++ concat createInstrs)
@@ -304,6 +306,7 @@ matchOption optionType heldType option whenSome whenNone = do
          , fallback   = Nothing
          , dest       = DestLocal resultId
          , exhaustive = True
+         , origin     = Nothing
          }
       ]
 
@@ -348,7 +351,7 @@ lowerFunction name impl = do
    retTy <- monoType (exprAnnotation impl.body).ty
 
    resultId <- freshKirLocalId
-   bodyInstrs <- lowerMatchTo env retTy (DestLocal resultId) match
+   bodyInstrs <- lowerMatchTo env (exprAnnotation impl.body).location retTy (DestLocal resultId) match
 
    params <- forM paramInfos $ \(_, ident, paramType) -> do
       monoParamType <- monoType paramType

@@ -7,6 +7,7 @@ import Xast.Lowerer.Types
 
 lowerMatchTo
    :: M.Map LocalId KirValue
+   -> Location
    -> Type
    -> KirDest
    -> Match LivenessAnalyzed

@@ -22,6 +22,7 @@ data CDecl
    | CFunc CFunction
    | CFuncPrototype CFunction  -- only the signature, so it can be called before its definition
    | CGlob CGlobal
+   | CRaw Text  -- ^ C written as it is, e.g. the runtime
    deriving Show
 
 -- | The id of a type in the ECS, declared once and defined in the registration.

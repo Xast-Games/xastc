@@ -58,6 +58,7 @@ prettyDecl :: CDecl -> Doc ann
 prettyDecl (CFunc func) = prettyFunction func <> hardline
 prettyDecl (CFuncPrototype func) = prettySignature func <> ";" <> hardline
 prettyDecl (CGlob global) = prettyGlobal global <> hardline
+prettyDecl (CRaw code) = pretty code <> hardline
 prettyDecl (CEcsDeclare declaration) = prettyEcsDeclaration declaration <> hardline
 prettyDecl (CEcsExtern declaration) = "extern" <+> prettyEcsDeclaration declaration <> hardline
 prettyDecl (CStructDef struct) = prettyStructDef struct <> hardline

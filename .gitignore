@@ -4,3 +4,5 @@
 /xastc/*
 # Output of `xastc build`, in any project
 build/
+# Flecs compiled by `xastc flecs --flecs vendor/flecs`
+/vendor/flecs/*.o

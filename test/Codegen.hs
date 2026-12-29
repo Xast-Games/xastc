@@ -20,6 +20,7 @@ tests = TestList
    , TestLabel "Registration" registrationTests
    , TestLabel "Intrinsics" intrinsicTests
    , TestLabel "Creation" creationTests
+   , TestLabel "Panics" panicTests
    , TestLabel "an integer is printed as is" $ TestCase $
       assertPrints (CIntLit 42) "42"
 
@@ -211,6 +212,41 @@ optionalDeclarations =
    , "system Clean with gravity paused = (if gravity.g == 0 then None else Some gravity, None);"
    , "system Setup -> Option Score;"
    , "system Setup = Some (Score { points = 1 });"
+   ]
+
+panicTests :: Test
+panicTests = TestList
+   [ TestLabel "a match every value takes is checked where it is written" $ TestCase $ do
+      source <- sourceOf shapeDeclarations
+      assertHas source "XAST_UNREACHABLE(\"<test>\", 8, 13);"
+
+   , TestLabel "a match the compiler builds has no check" $ TestCase $ do
+      source <- sourceOf choiceDeclarations
+      assertHas source "__builtin_unreachable();"
+      assertBool "a check" (not ("XAST_UNREACHABLE" `T.isInfixOf` source))
+
+   , TestLabel "the runtime is in the header every file includes" $ TestCase $ do
+      types <- generatedFile "xast_types.h" shapeDeclarations
+      assertHas types "_Noreturn __attribute__((cold)) static inline void xast_panic("
+      assertHas types "#ifdef NDEBUG\n#define XAST_UNREACHABLE(file, line, column) __builtin_unreachable()"
+   ]
+
+-- | A match on every constructor, at line 8 of module @T@.
+shapeDeclarations :: [Text]
+shapeDeclarations =
+   [ "type Shape = Circle Int | Square Int | Dot;"
+   , "fn area (Shape) -> Int;"
+   , "fn area s = match s with"
+   , "   Circle r -> r,"
+   , "   Square a -> a,"
+   , "   Dot -> 0;"
+   ]
+
+-- | An @if@, which the compiler builds as a match on Bool.
+choiceDeclarations :: [Text]
+choiceDeclarations =
+   [ "fn pick (Int) -> Int;"
+   , "fn pick n = if n == 0 then 1 else 2;"
    ]
 
 -- | A system that creates a resource with data and one without.

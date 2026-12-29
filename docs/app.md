@@ -200,8 +200,10 @@ What `xastc build` does for a project with `[app]`:
 - `xast_register` registers the systems in the order they run. Only a system of an `"every-frame"` pipeline gets the phase of every frame; the others get no phase, and `main` runs them itself with `ecs_run`.
 - `main.c` creates the world, calls `xast_register`, runs the `"once"` pipelines, which create the resources (section 7), then the frames, then the `"at-exit"` pipelines, and destroys the world. Each frame writes the buffer of `stdout` out.
 - With `stop.frames` the loop runs at most that many frames; it also ends once `Quit` exists (section 2), and `main` returns its code.
-- The program is `build/NAME`, after `name` of `[project]`. `--flecs DIR` (or `XAST_FLECS`) must hold `flecs.c` next to `flecs.h`; `flecs.o` is compiled again only when `flecs.c` is newer.
+- The program is `build/NAME`, after `name` of `[project]`. `--flecs DIR` (or `XAST_FLECS`) must hold `flecs.c` next to `flecs.h`.
 - `xastc run` builds the program and runs it.
+- A debug build (the default) keeps the checks and the debug information: `-O1 -g`. `--release` optimizes and drops them: `-O2 -DNDEBUG`. A debug build stops at an arm of a `match` that no value should reach, with its file, line and column (`XAST_UNREACHABLE`, `xast_panic`); a release build lets the C compiler drop that check. [implemented]
+- Flecs is always compiled with `-O2`, but its structures depend on `NDEBUG`, so it is compiled with the `NDEBUG` of the program: `flecs-debug.o` and `flecs-release.o`. `xastc flecs` compiles both next to `flecs.c`, and the install scripts run it, so a program is only linked with them. Without them, or when `flecs.c` is newer, Flecs is compiled into `build/`, again only when `flecs.c` is newer, and `xastc` says so. A host that includes the generated headers chooses the mode by its own `NDEBUG`.
 
 `[app]` is checked against the program:
 

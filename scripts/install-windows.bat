@@ -7,10 +7,11 @@ rem
 rem Installs (no administrator rights needed):
 rem   %LOCALAPPDATA%\Programs\xastc\xastc.exe   the compiler (cabal build -O2)
 rem   %LOCALAPPDATA%\Programs\xastc\std\        Std, next to the compiler, where it looks for it
-rem   %LOCALAPPDATA%\Programs\xastc\flecs\      Flecs from vendor\flecs, which programs with [app] are linked with
+rem   %LOCALAPPDATA%\Programs\xastc\flecs\      Flecs from vendor\flecs, compiled for debug and release builds (xastc flecs),
+rem                                             which programs with [app] are linked with
 rem   and adds %LOCALAPPDATA%\Programs\xastc to the user's PATH.
 rem
-rem Building needs cabal and GHC. --flecs DIR or XAST_FLECS picks another Flecs.
+rem Building needs cabal and GHC, and compiling Flecs needs gcc. --flecs DIR or XAST_FLECS picks another Flecs.
 rem A previous install is removed completely before the new one takes its place.
 setlocal EnableExtensions
 
@@ -60,6 +61,11 @@ xcopy "%REPO%\std" "%STAGE_DIR%\std\" /e /i /q /y >nul
 if errorlevel 1 (set "MESSAGE=could not copy Std to %STAGE_DIR%" & goto fail)
 xcopy "%REPO%\vendor\flecs" "%STAGE_DIR%\flecs\" /e /i /q /y >nul
 if errorlevel 1 (set "MESSAGE=could not copy Flecs to %STAGE_DIR%" & goto fail)
+
+rem Compiles Flecs once, in the install, so that a program does not compile it into its build\.
+echo ==^> Compiling Flecs for debug and release builds
+"%STAGE_DIR%\%APP_ID%.exe" flecs --flecs "%STAGE_DIR%\flecs"
+if errorlevel 1 (>&2 echo warning: could not compile Flecs; a program will compile it into its build\ instead)
 
 if exist "%APP_DIR%" (echo ==^> Replacing the existing install in %APP_DIR%) else (echo ==^> Installing to %APP_DIR%)
 call :remove_app_dir

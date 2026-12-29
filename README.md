@@ -9,7 +9,7 @@ scripts/install-linux.sh              build and install to ~/.local (--dev links
 scripts\install-windows.bat           build and install to %LOCALAPPDATA%\Programs\xastc and add it to PATH
 ```
 
-Building needs cabal and GHC. A program with `[app]` is linked with Flecs, which comes in `vendor/flecs` (Flecs v4.1.2, MIT) and is installed next to Std. `--flecs DIR` or `XAST_FLECS` picks another one.
+Building needs cabal and GHC. A program with `[app]` is linked with Flecs, which comes in `vendor/flecs` (Flecs v4.1.2, MIT) and is installed next to Std, compiled once by the install script. `--flecs DIR` or `XAST_FLECS` picks another one.
 
 ## Usage
 
@@ -18,7 +18,9 @@ xastc check [DIR]            parse and analyze the project
 xastc build [DIR]            generate C and check it with a C compiler (--cc, --no-cc, --flecs, --out);
                              a project with [app] is linked into build/NAME
 xastc run [DIR]              build the program of [app] and run it
+  --release                  for build and run: optimize and drop the checks (default: a debug build)
 xastc dump STAGE [DIR]       print one stage: parsed, desugared, kira or c  (-m MODULE)
+xastc flecs                  compile Flecs next to its flecs.c, for debug and release builds (--flecs, --cc)
 ```
 
 ## ToDo List
@@ -116,6 +118,7 @@ xastc dump STAGE [DIR]       print one stage: parsed, desugared, kira or c  (-m 
     - [ ] A shim header for what C cannot link to by name: macros and constants (`KEY_SPACE`, `RAYWHITE`)
     - [ ] `Char`, `String`, list and tuple literals
     - [ ] `error`: print the message and the location, then abort (`docs/semantics.md`)
+    - [x] Debug and release builds (`--release`); a debug build stops at an unreachable arm of a `match` with its file, line and column (`docs/app.md`, 8)
     - [ ] Integer overflow: abort in debug, wrap in release; `wrapping*`, `saturating*`, `checked*` in `Std.Num`; division by zero always aborts (`docs/semantics.md`, 3)
     - [x] A system loops over every entity of a table (`docs/app.md`, 4)
     - [x] A system writes its result slots: several components of its group and its `*R` resources; a system of resources only runs once, without the loop

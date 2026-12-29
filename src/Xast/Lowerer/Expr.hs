@@ -81,7 +81,7 @@ lowerExpr env expr = case expr of
    ExpMatch info match -> do
       resultType <- monoType info.ty
       result <- freshKirLocalId
-      instrs <- lowerMatchTo env resultType (DestLocal result) match
+      instrs <- lowerMatchTo env info.location resultType (DestLocal result) match
       return (instrs, KirLocalRef result)
 
    ExpLetIn _ letIn -> do
@@ -305,6 +305,7 @@ lowerChoice boolType resType (ifInstr, ifVal) (thenInstr, thenVal) (elseInstr, e
          , fallback   = Nothing
          , dest       = DestLocal dst
          , exhaustive = True
+         , origin     = Nothing
          }
 
    let instructions = ifInstr ++ [match]

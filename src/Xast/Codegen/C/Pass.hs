@@ -19,6 +19,8 @@ import Data.List (find)
 import Data.Maybe (fromMaybe, isJust, mapMaybe, maybeToList, listToMaybe)
 import Data.Text (Text)
 
+import Text.Megaparsec (sourceColumn, sourceLine, sourceName, unPos)
+
 import Xast.AST
 import Xast.App (App (..), AppPipeline (..))
 import Xast.Codegen.C.Intrinsics (IntrinsicBody, IntrinsicSite (..), intrinsicBodies)
@@ -68,8 +70,29 @@ codegenTypeDefs = do
    return CProgram 
       { path = typeDefsFilename
       , includes = []
-      , declarations = typeDeclarations ++ intrinsicFunctions
+      , declarations = runtime : typeDeclarations ++ intrinsicFunctions
       } 
+
+-- | What generated code calls, defined in the header every file includes.
+--   @XAST_UNREACHABLE@ stops a debug build, and lets a release one, built
+--   with @NDEBUG@, drop the check.
+runtime :: CDecl
+runtime = CRaw $ T.unlines
+   [ "#include <stdlib.h>"
+   , ""
+   , "_Noreturn __attribute__((cold)) static inline void xast_panic(const char* message, const char* file, int32_t line, int32_t column)"
+   , "{"
+   , "    fflush(stdout);"
+   , "    fprintf(stderr, \"%s:%d:%d: %s\\n\", file, line, column, message);"
+   , "    abort();"
+   , "}"
+   , ""
+   , "#ifdef NDEBUG"
+   , "#define XAST_UNREACHABLE(file, line, column) __builtin_unreachable()"
+   , "#else"
+   , "#define XAST_UNREACHABLE(file, line, column) xast_panic(\"unreachable code\", file, line, column)"
+   , "#endif"
+   ]
 
 -- #### Registration in the ECS ####
 
@@ -294,6 +317,19 @@ ecsComponentId name = callNamed "ecs_id" [CVar name.text]
 
 callNamed :: Text -> [CExpr] -> CExpr
 callNamed name arguments = CInvoke (CVar name) (map CExprArg arguments)
+
+-- | E.g. @xast_panic("no pattern matches the value", "src/Main.xst", 12, 5);@.
+panicAt :: Text -> Location -> CStmt
+panicAt message location =
+   CExprStmt (callNamed "xast_panic" (CStringLit message : sourceArguments location))
+
+-- | The file, line and column a panic points at, e.g. @"src/Main.xst", 12, 5@.
+sourceArguments :: Location -> [CExpr]
+sourceArguments location =
+   [ CStringLit (T.pack (sourceName location.pos))
+   , CIntLit (fromIntegral (unPos (sourceLine location.pos)))
+   , CIntLit (fromIntegral (unPos (sourceColumn location.pos)))
+   ]
 
 worldVar :: CExpr
 worldVar = CVar "world"
@@ -610,10 +646,10 @@ codegenInstruct = \case
       let access = fieldAccess env.types (valueToExpr source) ctor fieldName
       return [CDeclStmt (typeToCType fieldType) resultName (Just access)]
    
-   KirMatch { ty = matchType, scrutinee = scrutinee, arms = arms, fallback = fallback, dest = dest, exhaustive = exhaustive } -> do
+   KirMatch { ty = matchType, scrutinee = scrutinee, arms = arms, fallback = fallback, dest = dest, exhaustive = exhaustive, origin = origin } -> do
       env <- ask
       let scrutineeExpr = matchedTag env.types arms (valueToExpr scrutinee)
-      codegenMatch matchType scrutineeExpr arms fallback dest exhaustive
+      codegenMatch matchType scrutineeExpr arms fallback dest exhaustive origin
 
 -- | E.g. @ecs_singleton_set_ptr((*it).world, Main_Counter, &t3)@, or
 --   @ecs_add_id((*it).world, Main_Quit, Main_Quit)@ for a singleton without data.
@@ -758,8 +794,9 @@ codegenMatch
    -> Maybe KirBranch
    -> KirDest
    -> Bool
+   -> Maybe Location  -- ^ the match in the source
    -> CCodegen [CStmt]
-codegenMatch matchType scrutinee arms fallback dest exhaustive = do
+codegenMatch matchType scrutinee arms fallback dest exhaustive origin = do
    armStmts <- if canSwitch then codegenSwitch else fromMaybe [] <$> goIf arms
    return (declStmt ++ armStmts)
    where
@@ -779,19 +816,29 @@ codegenMatch matchType scrutinee arms fallback dest exhaustive = do
       canSwitch =
          not (null arms)
          && all (switchableTag . (.tag)) arms
-         && (isJust fallback || exhaustive)
+         && (isJust fallback || exhaustive || isJust origin)
 
       codegenSwitch = do
          cases <- forM arms $ \(KirMatchArm { tag = tag, branch = branch }) -> do
             caseStmts <- codegenBranch branch
             return (tagToExpr tag, caseStmts)
-         defaultBranch <- case fallback of
-            Just branch -> CDefaultStmts <$> codegenBranch branch
-            Nothing     -> pure CDefaultUnreachable
+         defaultBranch <- case (fallback, unmatched) of
+            (Just branch, _)       -> CDefaultStmts <$> codegenBranch branch
+            (Nothing, Just stop)   -> pure (CDefaultStmts [stop])
+            (Nothing, Nothing)     -> pure CDefaultUnreachable
          return [CSwitch scrutExpr cases defaultBranch]
 
+      -- what a value no arm takes does: checked when every value has an arm, a panic otherwise
+      unmatched = case origin of
+         Just location | exhaustive -> Just (CExprStmt (callNamed "XAST_UNREACHABLE" (sourceArguments location)))
+         Just location              -> Just (panicAt "no pattern matches the value" location)
+         Nothing                    -> Nothing
+
       goIf :: [KirMatchArm] -> CCodegen (Maybe [CStmt])
-      goIf [] = traverse codegenBranch fallback
+      goIf [] = case (fallback, unmatched) of
+         (Just branch, _)              -> Just <$> codegenBranch branch
+         (Nothing, Just stop) | not exhaustive -> pure (Just [stop])
+         _                             -> pure Nothing
       goIf (KirMatchArm { tag = tag, branch = branch } : rest) = do
          armStmts <- codegenBranch branch
          elseStmt <- goIf rest

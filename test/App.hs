@@ -7,9 +7,12 @@ import qualified SemAnalyzer as Analyzer
 import qualified Toml
 import qualified Xast.Utils.List as L
 
+import Control.Monad (forM_)
+import Control.Monad.Except (runExceptT)
+
 import Data.Text (Text)
 
-import System.Directory (doesFileExist, makeAbsolute)
+import System.Directory (createDirectoryIfMissing, doesFileExist, getTemporaryDirectory, makeAbsolute, removeDirectoryRecursive)
 import System.Environment (lookupEnv)
 import System.Exit (ExitCode (..))
 import System.FilePath ((</>))
@@ -23,7 +26,7 @@ import Xast.Config
 import Xast.Error.Pretty (MessageFormat (..))
 import Xast.Error.Types (AppError (..), XastError (..))
 import Xast.Package (Package (..))
-import Xast.Pipeline (BuildOptions (..), Generated (..), ProjectOptions (..), generateProject, runBuild)
+import Xast.Pipeline (BuildMode (..), BuildOptions (..), Generated (..), ProjectOptions (..), flecsFlags, flecsObjectFor, flecsObjectName, generateProject, programFlags, runBuild)
 
 tests :: Test
 tests = TestList
@@ -188,29 +191,81 @@ runTests = TestList
          Nothing             -> pure ()  -- no Flecs to link with
          Just flecsDirectory -> do
             hasSource <- doesFileExist (flecsDirectory </> "flecs.c")
-            if hasSource then assertExampleOutput "examples/Hello" "hello" ExitSuccess else pure ()
+            if hasSource then assertExampleOutput "examples/Hello" "hello" Debug ExitSuccess else pure ()
 
    , TestLabel "examples/Countdown removes its countdown and quits with the code of Quit" $ TestCase $
       lookupEnv "XAST_FLECS" >>= \case
          Nothing             -> pure ()
          Just flecsDirectory -> do
             hasSource <- doesFileExist (flecsDirectory </> "flecs.c")
-            if hasSource then assertExampleOutput "examples/Countdown" "countdown" (ExitFailure 7) else pure ()
+            if hasSource then assertExampleOutput "examples/Countdown" "countdown" Debug (ExitFailure 7) else pure ()
+
+   , TestLabel "a release build of examples/Countdown prints the same" $ TestCase $
+      lookupEnv "XAST_FLECS" >>= \case
+         Nothing             -> pure ()
+         Just flecsDirectory -> do
+            hasSource <- doesFileExist (flecsDirectory </> "flecs.c")
+            if hasSource then assertExampleOutput "examples/Countdown" "countdown" Release (ExitFailure 7) else pure ()
+
+   -- the structures of Flecs depend on NDEBUG
+   , TestLabel "Flecs is compiled with the NDEBUG of the program" $ TestCase $
+      forM_ [Debug, Release] $ \mode ->
+         assertEqual (show mode) ("-DNDEBUG" `elem` programFlags mode) ("-DNDEBUG" `elem` flecsFlags mode)
+
+   , TestLabel "each mode keeps its own Flecs object" $ TestCase $
+      assertBool "one object" (flecsObjectName Debug /= flecsObjectName Release)
+
+   , TestLabel "Flecs compiled next to flecs.c is linked without compiling it" $ TestCase $
+      withFlecsDirectory $ \flecsDirectory output -> do
+         writeFile (flecsDirectory </> "flecs-debug.o") ""
+         -- a compiler that does not exist fails if anything is compiled
+         chosen <- runExceptT (flecsObjectFor "no-such-cc" Debug flecsDirectory (flecsDirectory </> "flecs.c") output)
+         case chosen of
+            Right object -> assertEqual "object" (flecsDirectory </> "flecs-debug.o") object
+            Left errors  -> assertFailure (show errors)
+
+   , TestLabel "without Flecs compiled next to flecs.c it is compiled into build/" $ TestCase $
+      withFlecsDirectory $ \flecsDirectory output -> do
+         chosen <- runExceptT (flecsObjectFor "gcc" Release flecsDirectory (flecsDirectory </> "flecs.c") output)
+         case chosen of
+            Right object -> assertEqual "object" (output </> "flecs-release.o") object
+            Left errors  -> assertFailure (show errors)
+         compiled <- doesFileExist (output </> "flecs-release.o")
+         assertBool "not compiled" compiled
+
+   , TestLabel "only a release build drops the checks" $ TestCase $ do
+      assertBool "debug" ("-DNDEBUG" `notElem` programFlags Debug)
+      assertBool "release" ("-DNDEBUG" `elem` programFlags Release)
    ]
+
+-- | A directory with a tiny @flecs.c@ and an empty output directory, removed afterwards.
+withFlecsDirectory :: (FilePath -> FilePath -> Assertion) -> Assertion
+withFlecsDirectory check = do
+   temporary <- getTemporaryDirectory
+   let root = temporary </> "xastc-flecs-test"
+       flecsDirectory = root </> "flecs"
+       output = root </> "build"
+   createDirectoryIfMissing True flecsDirectory
+   createDirectoryIfMissing True output
+   writeFile (flecsDirectory </> "flecs.c") "int flecs_test;\n"
+   check flecsDirectory output
+   removeDirectoryRecursive root
 
 -- | Builds an example, runs its program and compares what it prints and its exit code.
 assertExampleOutput
    :: FilePath  -- ^ the example
    -> FilePath  -- ^ its program, named after the project
+   -> BuildMode
    -> ExitCode
    -> Assertion
-assertExampleOutput directory name expectedExit = do
+assertExampleOutput directory name mode expectedExit = do
    std <- makeAbsolute "std"
    let options = BuildOptions
          { project = ProjectOptions { directory = directory, stdDirectory = Just std, messageFormat = JsonMessages }
          , outputDirectory = Nothing
          , compiler = Just "gcc"
          , flecsDirectory = Nothing
+         , mode = mode
          }
    built <- runBuild options
    assertEqual "build" ExitSuccess built

@@ -25,7 +25,7 @@ system Tick with console countdown =
 system Stop with *Countdown -> (Option Countdown, Option Quit);
 system Stop with countdown =
    if countdown.n == 0 then 
-      (None, Some (Quit 7))
+      (None, Some <| Quit 7)
    else 
       (Some countdown, None);
 

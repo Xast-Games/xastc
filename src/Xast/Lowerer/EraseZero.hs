@@ -243,8 +243,8 @@ eraseInstruct env = \case
    KirSetResource setType component value -> (env, [eraseSetResource env setType component value])
    KirRemoveResource removedType component -> (env, [eraseRemoveResource env removedType component])
    KirField fieldType src ctor fieldName dst -> eraseField env fieldType src ctor fieldName dst
-   KirMatch matchType scrutinee arms fallback dest exhaustive ->
-      eraseMatch env matchType scrutinee arms fallback dest exhaustive
+   KirMatch matchType scrutinee arms fallback dest exhaustive origin ->
+      eraseMatch env matchType scrutinee arms fallback dest exhaustive origin
 
 -- | Drops the arguments of erased parameters. A call whose result is
 --   zero-sized stays as a statement without a result.
@@ -338,8 +338,9 @@ eraseMatch
    -> Maybe KirBranch
    -> KirDest
    -> Bool
+   -> Maybe Location
    -> (ErasureEnv, [KirInstruct])
-eraseMatch env matchType scrutinee arms fallback dest exhaustive =
+eraseMatch env matchType scrutinee arms fallback dest exhaustive origin =
    let resultErased = isZeroSized env.context.zstTypes matchType
        envAfter = if resultErased then markDestErased env dest else env
    in if isErasedValue env scrutinee
@@ -358,6 +359,7 @@ eraseMatch env matchType scrutinee arms fallback dest exhaustive =
                   , fallback   = newFallback
                   , dest       = dest
                   , exhaustive = exhaustive
+                  , origin     = origin
                   }
             in (envAfter, [match])
 

@@ -18,6 +18,7 @@ data Command
    = Check ProjectOptions
    | Build BuildOptions
    | Run BuildOptions
+   | Flecs FlecsOptions
    | Dump DumpOptions
 
 main :: IO ()
@@ -27,6 +28,7 @@ main = do
       Check options -> runCheck options
       Build options -> runBuild options
       Run options   -> runRun options
+      Flecs options -> runFlecs options
       Dump options  -> runDump options
    exitWith exitCode
 
@@ -45,6 +47,7 @@ commands = hsubparser
    <> command "build" (info (Build <$> buildOptions) (progDesc "Generate C and check it with a C compiler; link a project with [app]"))
    <> command "run"   (info (Run <$> buildOptions) (progDesc "Build the program of [app] and run it"))
    <> command "dump"  (info (Dump <$> dumpOptions) (progDesc "Print one stage of the compiler"))
+   <> command "flecs" (info (Flecs <$> flecsOptions) (progDesc "Compile Flecs next to its flecs.c, for debug and release builds"))
    )
 
 -- #### OPTIONS ####
@@ -60,6 +63,19 @@ buildOptions = BuildOptions
    <$> projectOptions
    <*> optional outputOption
    <*> compilerOption
+   <*> optional flecsOption
+   <*> modeOption
+
+-- | @xastc flecs [--flecs DIR] [--cc PROGRAM]@.
+flecsOptions :: Parser FlecsOptions
+flecsOptions = FlecsOptions
+   <$> strOption
+      (  long "cc"
+      <> metavar "PROGRAM"
+      <> value "gcc"
+      <> showDefault
+      <> help "The C compiler that compiles Flecs"
+      )
    <*> optional flecsOption
 
 -- | @xastc dump STAGE [DIR]@, e.g. @xastc dump c examples/Shapes -m Main@.
@@ -110,6 +126,13 @@ flecsOption = strOption
    (  long "flecs"
    <> metavar "DIR"
    <> help "The directory with flecs.h (default: XAST_FLECS, then the one installed with xastc)"
+   )
+
+-- | @--release@ optimizes the program and drops its checks.
+modeOption :: Parser BuildMode
+modeOption = flag Debug Release
+   (  long "release"
+   <> help "Optimize the program and drop its checks (default: a debug build)"
    )
 
 stageArgument :: Parser DumpStage

@@ -21,11 +21,12 @@ patTy = (.ty) . patAnnotation
 
 lowerMatchTo
    :: M.Map LocalId KirValue
+   -> Location  -- ^ where the match is written, for a value no arm takes
    -> Type
    -> KirDest
    -> Match LivenessAnalyzed
    -> Lowerer [KirInstruct]
-lowerMatchTo env resultType dest match = do
+lowerMatchTo env location resultType dest match = do
    let patterns = [pattern' | MatchWing pattern' _ <- match.matches]
    let (rootExprs, tupled) = case match.baseExpr of
          ExpTuple _ elements | all (spreadsOver (length elements)) patterns -> (elements, True)
@@ -49,6 +50,7 @@ lowerMatchTo env resultType dest match = do
          { ctxEnv    = env
          , ctxTy     = resultType
          , ctxBodies = [body | MatchWing _ body <- match.matches]
+         , ctxOrigin = location
          }
    let initialState = OccState
          { vals   = M.fromList (zip occs rootVals)
@@ -119,6 +121,7 @@ data DTCtx = DTCtx
    { ctxEnv    :: M.Map LocalId KirValue
    , ctxTy     :: Type
    , ctxBodies :: [Expr LivenessAnalyzed]
+   , ctxOrigin :: Location  -- ^ where the match is written
    }
 
 data OccState = OccState
@@ -196,6 +199,7 @@ lowerTreeInto context state dest = \case
          , fallback = fallback
          , dest = dest
          , exhaustive = exhaustive
+         , origin = Just context.ctxOrigin
          }])
 
 -- | Whether a constructor is the only one of its type, e.g. @B@ in @type A = B Int@.
