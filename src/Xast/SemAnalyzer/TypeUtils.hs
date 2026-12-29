@@ -101,7 +101,7 @@ isSemError _            = False
 
 isConstraintError :: SemReport -> Bool
 isConstraintError (SemError (SETypeCheckError (SEUnsatisfiedConstraint {}))) = True
-isConstraintError _                                                         = False
+isConstraintError _                                                          = False
 
 literalType :: [Located ImportDef] -> Literal -> SemAnalyzer Type
 literalType imports = \case

@@ -31,3 +31,14 @@ intrinsicArities = M.fromList
    , (Ident "opNot",        1)
    , (Ident "printInt",     2)
    ]
+
+-- | Intrinsics the lowerer turns into an instruction instead of a call;
+--   each backend implements the instruction.
+instructionIntrinsics :: M.Map FunctionName Int
+instructionIntrinsics = M.fromList
+   [ (Ident "spawn", 2)
+   ]
+
+-- | Every intrinsic an @Intrinsic declaration may name, with its parameter count.
+knownIntrinsics :: M.Map FunctionName Int
+knownIntrinsics = M.union intrinsicArities instructionIntrinsics

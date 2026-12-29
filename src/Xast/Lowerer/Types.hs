@@ -47,20 +47,20 @@ data TypeInst = TypeInst
 
 newLowerState :: AnalysisResult -> LowerState
 newLowerState analysis = LowerState
-   { nameSupply   = 0
-   , intrinsics   = analysis.intrinsics
+   { nameSupply      = 0
+   , intrinsics      = analysis.intrinsics
    , functionModules = analysis.functionModules
-   , intrinsicInsts = M.empty
-   , funcTmpls    = functionTemplates analysis.progs
-   , funcInsts    = M.empty
-   , funcQueue    = []
-   , loweredInsts = []
-   , ctorSpans    = analysis.ctorSpans
-   , typeTmpls    = M.fromList
+   , intrinsicInsts  = M.empty
+   , funcTmpls       = functionTemplates analysis.progs
+   , funcInsts       = M.empty
+   , funcQueue       = []
+   , loweredInsts    = []
+   , ctorSpans       = analysis.ctorSpans
+   , typeTmpls       = M.fromList
       [ (declaredIn p td.name, td) | p <- analysis.progs, StmtTypeDef td <- p.stmts ] 
-   , typeInsts    = M.empty
-   , typeQueue    = []
-   , ctorFieldNames = M.fromList
+   , typeInsts       = M.empty
+   , typeQueue       = []
+   , ctorFieldNames  = M.fromList
       [ (declaredIn p ctor.name, map fst (payloadFields ctor.payload))
       | p <- analysis.progs, StmtTypeDef td <- p.stmts, ctor <- td.ctors ]
    }
@@ -250,12 +250,18 @@ data KirInstruct
       { ty        :: Type     -- ^ @()@ once erased, for a resource without data
       , component :: KirName
       }
+   -- | Creates an entity with components, through the commands of a system.
+   | KirSpawn
+      { commands   :: KirValue
+      , components :: [KirComponent]
+      , dst        :: KirName  -- ^ the new entity
+      }
    | KirField 
-      { ty     :: Type 
-      , src    :: KirValue
-      , ctor   :: CtorName
+      { ty        :: Type 
+      , src       :: KirValue
+      , ctor      :: CtorName
       , fieldName :: FieldName
-      , dst    :: KirName
+      , dst       :: KirName
       }
    | KirMatch
       { ty         :: Type
@@ -278,6 +284,15 @@ data KirValue
    | KirBindingRef KirBindingId
    | KirLocalRef KirLocalId
    | KirUnit  -- ^ the value of something erased (zero-sized); never reaches codegen
+   | KirStage -- ^ the commands of the running system: where its changes of the world go
+   deriving Show
+
+-- | A component given to a new entity.
+data KirComponent = KirComponent
+   { ty        :: Type     -- ^ @()@ once erased, for a tag
+   , component :: KirName  -- ^ e.g. @Main_Pos@
+   , value     :: KirValue
+   }
    deriving Show
 
 newtype KirLocalId = KirLocalId { inner :: Int }

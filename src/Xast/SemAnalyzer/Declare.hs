@@ -12,7 +12,7 @@ import Control.Monad.State
 
 import Xast.AST
 import Xast.Error.Types
-import Xast.Intrinsics (intrinsicArities)
+import Xast.Intrinsics (knownIntrinsics)
 import Xast.SemAnalyzer.Monad
 import Xast.SemAnalyzer.TypeUsages (payloadTypes)
 import Xast.SemAnalyzer.Types
@@ -188,7 +188,7 @@ checkIntrinsicDefinition extern =
          , expectedArity = expectedArity
          , actualArity   = declaredArity
          }
-   in case M.lookup extern.name intrinsicArities of
+   in case M.lookup extern.name knownIntrinsics of
       Nothing -> errSem (SEUnknownIntrinsic extern.location extern.name)
       Just expectedArity -> unless (expectedArity == declaredArity) $
          errSem (arityMismatch expectedArity)
@@ -232,7 +232,7 @@ declareExternFn ident externFunc@(ExternFunc loc _ _ _ _) = do
 
 declareExternType :: Ident -> ExternType -> SemAnalyzer ()
 declareExternType ident (ExternType loc modifiers _ _) =
-   declareSymbol ident (SymbolExternType loc (ownershipOf modifiers)) SEExternTypeRedeclaration
+   declareSymbol ident (SymbolExternType loc (ownershipOf modifiers) (ecsRoleOf modifiers)) SEExternTypeRedeclaration
 
 declareSystem :: Ident -> SystemDef -> SemAnalyzer ()
 declareSystem ident systemDef@(SystemDef loc _ _ _ _ _) =

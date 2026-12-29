@@ -21,6 +21,7 @@ tests = TestList
    , TestLabel "Intrinsics" intrinsicTests
    , TestLabel "Creation" creationTests
    , TestLabel "Panics" panicTests
+   , TestLabel "New entities" spawnTests
    , TestLabel "an integer is printed as is" $ TestCase $
       assertPrints (CIntLit 42) "42"
 
@@ -212,6 +213,43 @@ optionalDeclarations =
    , "system Clean with gravity paused = (if gravity.g == 0 then None else Some gravity, None);"
    , "system Setup -> Option Score;"
    , "system Setup = Some (Score { points = 1 });"
+   ]
+
+spawnTests :: Test
+spawnTests = TestList
+   [ TestLabel "a new entity is created through the stage of the system" $ TestCase $ do
+      source <- spawningSource "src/T.h"
+      assertHas source "ecs_entity_t"
+      assertHas source " = ecs_new((*it).world);"
+
+   , TestLabel "each component is set by its id, and a tag is added" $ TestCase $ do
+      source <- spawningSource "src/T.h"
+      assertHas source "ecs_set_id((*it).world, "
+      assertHas source "ecs_id(T_Pos), sizeof(T_Pos), &"
+      assertHas source "ecs_add_id((*it).world, "
+      assertHas source ", T_Enemy);"
+
+   , TestLabel "the module refers to the ids of what it spawns" $ TestCase $ do
+      source <- spawningSource "src/T.h"
+      assertHas source "extern ECS_COMPONENT_DECLARE(T_Pos);"
+      assertHas source "extern ECS_TAG_DECLARE(T_Enemy);"
+
+   , TestLabel "a component that is only spawned is registered" $ TestCase $ do
+      source <- spawningSource "xast_register.h"
+      assertHas source "ECS_COMPONENT_DEFINE(world, T_Pos);"
+
+   , TestLabel "a function takes the commands as the stage" $ TestCase $ do
+      source <- spawningSource "src/T.h"
+      assertHas source "ecs_world_t* T_spawnAt(ecs_world_t* "
+   ]
+
+-- | A file generated for a function and a system that create entities.
+spawningSource :: FilePath -> IO Text
+spawningSource path = generatedFileOf path $ Analyzer.inModuleWithEcs $ Analyzer.ecsTypes ++
+   [ "fn spawnAt (*Commands, Int) -> *Commands;"
+   , "fn spawnAt commands x = let (after, _) = spawn commands (Pos x) in after;"
+   , "system Make with *Commands -> Commands;"
+   , "system Make with commands = let (after, _) = spawn commands (Pos 2, Vel 3, Enemy) in spawnAt after 1;"
    ]
 
 panicTests :: Test

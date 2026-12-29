@@ -29,8 +29,8 @@ import Xast.Utils.Generic ((|>))
 typeHead :: Type -> Maybe QualifiedIdent
 typeHead = \case
    TyCon qualified -> Just qualified
-   TyApp func _ -> typeHead func
-   _            -> Nothing
+   TyApp func _    -> typeHead func
+   _               -> Nothing
 
 patOf :: MatchWing a -> Pattern a
 patOf (MatchWing pat _) = pat
@@ -191,23 +191,23 @@ anyInvalid columnTypes rows = do
 
 containsInvalid :: Type -> Bool
 containsInvalid = \case
-   TyInvalid        -> True
-   TyApp func arg   -> containsInvalid func || containsInvalid arg
-   TyTuple elements -> any containsInvalid elements
+   TyInvalid           -> True
+   TyApp func arg      -> containsInvalid func || containsInvalid arg
+   TyTuple elements    -> any containsInvalid elements
    TyFn params results -> any containsInvalid (functionTypes params results)
-   _                -> False
+   _                   -> False
 
 toSpaceRow :: Located [Pattern Typed] -> Located [Space]
 toSpaceRow = fmap (map toSpace)
 
 toSpace :: Pattern Typed -> Space
 toSpace = \case
-   PatVar _ _            -> Anything
-   PatWildcard _         -> Anything
-   PatLit _ literal      -> Built { shape = ShapeLit literal, fieldTypes = [], fields = [] }
-   PatTuple _ [single]   -> toSpace single
-   PatTuple _ elements   -> builtFrom (ShapeTuple (length elements)) elements
-   PatList _ elements    -> builtFrom (ShapeList (length elements)) elements
+   PatVar _ _             -> Anything
+   PatWildcard _          -> Anything
+   PatLit _ literal       -> Built { shape = ShapeLit literal, fieldTypes = [], fields = [] }
+   PatTuple _ [single]    -> toSpace single
+   PatTuple _ elements    -> builtFrom (ShapeTuple (length elements)) elements
+   PatList _ elements     -> builtFrom (ShapeList (length elements)) elements
    PatCon _ ctorName args -> builtFrom (ShapeCtor ctorName) args
 
 builtFrom :: Shape -> [Pattern Typed] -> Space

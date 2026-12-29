@@ -51,11 +51,11 @@ freeTyVars ty = go [ty] S.empty
       go :: [Type] -> S.Set Int -> S.Set Int
       go [] accumulator = accumulator
       go (current:rest) accumulator = case current of
-         TyVar varId      -> go rest (S.insert varId accumulator)
-         TyApp func arg   -> go (func : arg : rest) accumulator
-         TyTuple elements -> go (elements ++ rest) accumulator
+         TyVar varId         -> go rest (S.insert varId accumulator)
+         TyApp func arg      -> go (func : arg : rest) accumulator
+         TyTuple elements    -> go (elements ++ rest) accumulator
          TyFn params results -> go (functionTypes params results ++ rest) accumulator
-         _                -> go rest accumulator
+         _                   -> go rest accumulator
 
 generalize :: Type -> SemAnalyzer [Int]
 generalize ty = do
@@ -242,11 +242,11 @@ occursCheckType :: Int -> Type -> SemAnalyzer Bool
 occursCheckType varId t = do
    resolvedType <- resolve t
    case resolvedType of
-      TyVar otherId    -> pure (varId == otherId)
-      TyApp func arg   -> (||) <$> occursCheckType varId func <*> occursCheckType varId arg
-      TyTuple elements -> or <$> mapM (occursCheckType varId) elements
+      TyVar otherId       -> pure (varId == otherId)
+      TyApp func arg      -> (||) <$> occursCheckType varId func <*> occursCheckType varId arg
+      TyTuple elements    -> or <$> mapM (occursCheckType varId) elements
       TyFn params results -> or <$> mapM (occursCheckType varId) (functionTypes params results)
-      _                -> pure False
+      _                   -> pure False
 
 -- | Instantiates a signature: one fresh variable per generic and per intrinsic
 --   kind, so all @number@s in a signature are the same type.
@@ -285,43 +285,43 @@ instantiate location signature = do
 
 collectIntrinsics :: Type -> S.Set TyIntrinsic
 collectIntrinsics = \case
-   TyInt kind       -> S.singleton kind
-   TyApp func arg   -> collectIntrinsics func <> collectIntrinsics arg
-   TyTuple elements -> foldMap collectIntrinsics elements
+   TyInt kind          -> S.singleton kind
+   TyApp func arg      -> collectIntrinsics func <> collectIntrinsics arg
+   TyTuple elements    -> foldMap collectIntrinsics elements
    TyFn params results -> foldMap collectIntrinsics (functionTypes params results)
-   _                -> S.empty
+   _                   -> S.empty
 
 substIntrinsic :: M.Map TyIntrinsic Type -> Type -> Type
 substIntrinsic substitution = \case
-   TyInt kind       -> M.findWithDefault (TyInt kind) kind substitution
-   TyApp func arg   -> TyApp (substIntrinsic substitution func) (substIntrinsic substitution arg)
-   TyTuple elements -> TyTuple (map (substIntrinsic substitution) elements)
+   TyInt kind          -> M.findWithDefault (TyInt kind) kind substitution
+   TyApp func arg      -> TyApp (substIntrinsic substitution func) (substIntrinsic substitution arg)
+   TyTuple elements    -> TyTuple (map (substIntrinsic substitution) elements)
    TyFn params results -> functionType (map (mapMarked (substIntrinsic substitution)) params) (map (mapMarked (substIntrinsic substitution)) results)
-   other            -> other
+   other               -> other
 
 collectGnrs :: Type -> S.Set Ident
 collectGnrs = \case
-   TyGnr name       -> S.singleton name
-   TyApp func arg   -> collectGnrs func <> collectGnrs arg
-   TyTuple elements -> foldMap collectGnrs elements
+   TyGnr name          -> S.singleton name
+   TyApp func arg      -> collectGnrs func <> collectGnrs arg
+   TyTuple elements    -> foldMap collectGnrs elements
    TyFn params results -> foldMap collectGnrs (functionTypes params results)
-   _                -> S.empty
+   _                   -> S.empty
 
 substGnr :: M.Map Ident Type -> Type -> Type
 substGnr substitution = \case
-   TyGnr name       -> M.findWithDefault (TyGnr name) name substitution
-   TyApp func arg   -> TyApp (substGnr substitution func) (substGnr substitution arg)
-   TyTuple elements -> TyTuple (map (substGnr substitution) elements)
+   TyGnr name          -> M.findWithDefault (TyGnr name) name substitution
+   TyApp func arg      -> TyApp (substGnr substitution func) (substGnr substitution arg)
+   TyTuple elements    -> TyTuple (map (substGnr substitution) elements)
    TyFn params results -> functionType (map (mapMarked (substGnr substitution)) params) (map (mapMarked (substGnr substitution)) results)
-   other            -> other
+   other               -> other
 
 substTyVars :: M.Map Int Type -> Type -> Type
 substTyVars substitution = \case
-   TyVar varId      -> M.findWithDefault (TyVar varId) varId substitution
-   TyApp func arg   -> TyApp (substTyVars substitution func) (substTyVars substitution arg)
-   TyTuple elements -> TyTuple (map (substTyVars substitution) elements)
+   TyVar varId         -> M.findWithDefault (TyVar varId) varId substitution
+   TyApp func arg      -> TyApp (substTyVars substitution func) (substTyVars substitution arg)
+   TyTuple elements    -> TyTuple (map (substTyVars substitution) elements)
    TyFn params results -> functionType (map (mapMarked (substTyVars substitution)) params) (map (mapMarked (substTyVars substitution)) results)
-   other            -> other
+   other               -> other
 
 typeOf :: Expr Typed -> Type
 typeOf = (.ty) . exprAnnotation

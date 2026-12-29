@@ -8,8 +8,8 @@ import Xast.Lowerer.Types (KirName, KirTypeDef, KirIntrinsicDef)
 
 data CCodegenEnv = CCodegenEnv
    { types      :: [KirTypeDef]
-   , ecsTags    :: [EcsTag]   -- ^ ECS types without data
-   , singletons :: [KirName]  -- ^ ECS types with the singleton trait
+   , ecsTags    :: [EcsTag]           -- ^ ECS types without data
+   , singletons :: [KirName]          -- ^ ECS types with the singleton trait
    , intrinsics :: [KirIntrinsicDef]  -- ^ intrinsic instances the program uses
    }
    deriving Show

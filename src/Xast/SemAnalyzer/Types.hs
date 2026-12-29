@@ -10,10 +10,10 @@ import Xast.AST
 import Xast.Utils.Compiler (Target)
 
 data AnalysisResult = AnalysisResult
-   { warningsCount :: Int
-   , progs         :: [Program LivenessAnalyzed]
-   , ctorSpans     :: M.Map ConstructorId Int
-   , intrinsics    :: M.Map ExternId IntrinsicDecl
+   { warningsCount   :: Int
+   , progs           :: [Program LivenessAnalyzed]
+   , ctorSpans       :: M.Map ConstructorId Int
+   , intrinsics      :: M.Map ExternId IntrinsicDecl
    , functionModules :: M.Map FunctionId Module  -- ^ declaring module of every function
    }
 
@@ -29,15 +29,15 @@ emptyEnv :: M.Map Module PackageName -> Target -> Env
 emptyEnv = Env M.empty M.empty M.empty
 
 data SymTable = SymTable
-   { modules         :: M.Map Module ModuleInfo
-   , currentModule   :: Module
-   , varIdSupply     :: Int
-   , localIdSupply   :: Int
-   , fnIdSupply      :: Int
-   , ctorIdSupply    :: Int
-   , externIdSupply  :: Int
-   , tyVarSupply     :: Int
-   , tySubst         :: M.Map Int Type
+   { modules          :: M.Map Module ModuleInfo
+   , currentModule    :: Module
+   , varIdSupply      :: Int
+   , localIdSupply    :: Int
+   , fnIdSupply       :: Int
+   , ctorIdSupply     :: Int
+   , externIdSupply   :: Int
+   , tyVarSupply      :: Int
+   , tySubst          :: M.Map Int Type
    , tyVarConstraints :: M.Map Int TyVarConstraint  -- ^ constrained type variables
    }
    deriving (Eq, Show)
@@ -71,8 +71,8 @@ data QualifiedName = QualifiedName
 
 data ModuleInfo = ModuleInfo
    { symbols        :: M.Map Ident SymbolInfo
-   , exports        :: M.Map Ident Module  -- ^ exported name → declaring module
-   , abstractTypes  :: S.Set TypeName      -- ^ exported without their same-named constructor, e.g. @Vec@
+   , exports        :: M.Map Ident Module                -- ^ exported name → declaring module
+   , abstractTypes  :: S.Set TypeName                    -- ^ exported without their same-named constructor, e.g. @Vec@
    , exportedFields :: M.Map TypeName (S.Set FieldName)  -- ^ fields of own types that other modules may use
    }
    deriving (Eq, Show)
@@ -118,6 +118,7 @@ data SymbolInfo
    | SymbolExternType
       { location  :: Location
       , ownership :: Ownership
+      , ecsRole   :: EcsRole
       }
    deriving (Eq, Show)
 
@@ -170,15 +171,15 @@ data TypeSig = TypeSig
 data EcsRole
    = EcsComponent  -- ^ no modifier: a component of entities
    | EcsTag        -- ^ @\@Tag@: a marker of entities
-   | EcsResource  -- ^ @\@Resource@: the one resource of a world
+   | EcsResource   -- ^ @\@Resource@: the one resource of a world
    deriving (Eq, Show)
 
 -- | Both @\@Tag@ and @\@Resource@ are rejected in Declare, so either may win here.
 ecsRoleOf :: [Modifier] -> EcsRole
 ecsRoleOf modifiers
-   | ModTag `elem` modifiers       = EcsTag
+   | ModTag `elem` modifiers      = EcsTag
    | ModResource `elem` modifiers = EcsResource
-   | otherwise                     = EcsComponent
+   | otherwise                    = EcsComponent
 
 symbolLoc :: SymbolInfo -> Location
 symbolLoc = \case
@@ -188,7 +189,7 @@ symbolLoc = \case
    SymbolFn loc _ _         -> loc
    SymbolSystem loc _       -> loc
    SymbolExternFn loc _ _   -> loc
-   SymbolExternType loc _   -> loc
+   SymbolExternType loc _ _ -> loc
 
 data SystemSig = SystemSig
    { name      :: SystemName

@@ -195,10 +195,10 @@ usedNames instructs =
 
 isUnusedResult :: UsedNames -> KirInstruct -> Bool
 isUnusedResult used = \case
-   KirConstruct { dst }                -> not (dst `S.member` used.usedVars)
-   KirField { dst }                    -> not (dst `S.member` used.usedVars)
+   KirConstruct { dst }                  -> not (dst `S.member` used.usedVars)
+   KirField { dst }                      -> not (dst `S.member` used.usedVars)
    KirStore { dest = DestLocal localId } -> not (localId `S.member` used.usedLocals)
-   _                                   -> False
+   _                                     -> False
 
 -- | The instructions and every instruction inside their branches.
 allInstructs :: [KirInstruct] -> [KirInstruct]
@@ -229,13 +229,14 @@ writtenBinding = \case
 -- | The values an instruction uses, without the instructions inside its branches.
 usedValues :: KirInstruct -> [KirValue]
 usedValues = \case
-   KirCall { args }             -> args
-   KirConstruct { args }        -> args
-   KirAssign { value }          -> [value]
-   KirStore { dest, value }     -> value : destValues dest
-   KirSetResource { value }    -> [value]
-   KirRemoveResource {}        -> []
-   KirField { src }             -> [src]
+   KirCall { args }                  -> args
+   KirConstruct { args }             -> args
+   KirAssign { value }               -> [value]
+   KirStore { dest, value }          -> value : destValues dest
+   KirSetResource { value }          -> [value]
+   KirRemoveResource {}              -> []
+   KirSpawn { commands, components } -> commands : map (.value) components
+   KirField { src }                  -> [src]
    KirMatch { scrutinee, arms, fallback, dest } ->
       let branches = map (.branch) arms ++ maybeToList fallback
       in scrutinee : map (.value) branches ++ destValues dest
@@ -245,17 +246,30 @@ destValues = \case
    DestField { target } -> [target]
    _                    -> []
 
+mapComponent :: (KirValue -> KirValue) -> KirComponent -> KirComponent
+mapComponent change given =
+   KirComponent
+      { ty        = given.ty
+      , component = given.component
+      , value     = change given.value
+      }
+
 -- | The instruction with each value it uses changed, inside its branches too.
 mapValues :: (KirValue -> KirValue) -> KirInstruct -> KirInstruct
 mapValues change = \case
-   KirCall {..}         -> KirCall { args = map change args, .. }
-   KirConstruct {..}    -> KirConstruct { args = map change args, .. }
-   KirAssign {..}       -> KirAssign { value = change value, .. }
-   KirStore {..}        -> KirStore { dest = mapDest change dest, value = change value, .. }
-   KirSetResource {..} -> KirSetResource { value = change value, .. }
+   KirCall {..}                 -> KirCall { args = map change args, .. }
+   KirConstruct {..}            -> KirConstruct { args = map change args, .. }
+   KirAssign {..}               -> KirAssign { value = change value, .. }
+   KirStore {..}                -> KirStore { dest = mapDest change dest, value = change value, .. }
+   KirSetResource {..}          -> KirSetResource { value = change value, .. }
    removal@KirRemoveResource {} -> removal
-   KirField {..}        -> KirField { src = change src, .. }
-   KirMatch {..}        -> KirMatch
+   KirSpawn {..}                -> KirSpawn
+      { commands   = change commands
+      , components = map (mapComponent change) components
+      , ..
+      }
+   KirField {..}                -> KirField { src = change src, .. }
+   KirMatch {..}                -> KirMatch
       { scrutinee = change scrutinee
       , arms      = map (mapArm change) arms
       , fallback  = fmap (mapBranch change) fallback

@@ -1014,7 +1014,18 @@ ecsTypes =
 
 systemSignatureTests :: Test
 systemSignatureTests = TestList
-   [ named "written component, tag and written resource" $ assertAnalyzes $ inModule $ ecsTypes ++
+   [ named "the commands are taken after with" $ assertAnalyzes $ inModuleWithEcs $ ecsTypes ++
+      [ "system Make with *Commands -> Commands;"
+      , "system Make with commands = let (after, _) = spawn commands (Pos 1, Vel 2) in after;"
+      ]
+
+   , named "an extern type is a resource only when it is marked" $ assertRejected isUnmarkedResource $ inModule $ ecsTypes ++
+      [ "extern type Window;"
+      , "system Draw with *Window -> Window;"
+      , "system Draw with window = window;"
+      ]
+
+   , named "written component, tag and written resource" $ assertAnalyzes $ inModule $ ecsTypes ++
       [ "system Move #(Pos, Vel, Enemy) with *Console -> (Pos, Console);"
       , "system Move pos vel enemy with console = (pos, console);"
       ]
@@ -1035,7 +1046,7 @@ systemSignatureTests = TestList
    , named "type without data and without a modifier" $ assertRejected isUnmarkedZeroSized $ inModule $ ecsTypes ++
       [ "system Move #(Marker) -> ();" ]
 
-   , named "resource that is not a resource" $ assertRejected isUnmarkedResource $ inModule $ ecsTypes ++
+   , named "a type that is not a resource after with" $ assertRejected isUnmarkedResource $ inModule $ ecsTypes ++
       [ "system Move with Pos -> ();" ]
 
    , named "tag as a resource" $ assertRejected isUnmarkedResource $ inModule $ ecsTypes ++
@@ -1348,6 +1359,22 @@ inModuleWithOption declarations =
        (header, prelude) = splitAt 1 preludeLines
        imports = ["use Std.Option { Option, Some, None }"]
    in [optionModule, T.unlines (header ++ imports ++ prelude ++ declarations)]
+
+-- | Module `T` that uses `Commands` and `spawn` of `Std.Ecs`, as new entities need.
+inModuleWithEcs :: [Text] -> [Text]
+inModuleWithEcs declarations =
+   let ecsModule = moduleSource
+         [ "module Std.Ecs exports *"
+         , "@Resource"
+         , "extern type Commands;"
+         , "@Pod"
+         , "extern type Entity;"
+         , "@Intrinsic"
+         , "extern fn spawn (*Commands, a) -> (*Commands, Entity);"
+         ]
+       (header, prelude) = splitAt 1 preludeLines
+       imports = ["use Std.Ecs { Commands, Entity, spawn }"]
+   in [ecsModule, T.unlines (header ++ imports ++ prelude ++ declarations)]
 
 -- | A module with the given header and body lines, for tests with several modules.
 moduleSource :: [Text] -> Text

@@ -44,7 +44,7 @@ displayModifier = \case
    ModCompDispatchMode _   -> "@Mode"
    ModPipeline _           -> "@Pipeline"
    ModParallel             -> "@Parallel"
-   ModResource            -> "@Resource"
+   ModResource             -> "@Resource"
    ModPermanent            -> "@Permanent"
    ModCopyable _           -> "@Copyable"
    ModPod                  -> "@Pod"
@@ -93,7 +93,7 @@ modifierTargets = \case
    ModCompDispatchMode _   -> [OnSystem]
    ModPipeline _           -> [OnSystem]
    ModParallel             -> [OnSystem]
-   ModResource            -> [OnType]
+   ModResource             -> [OnType, OnExternType]
    ModPermanent            -> [OnType]
    ModCopyable _           -> [OnType, OnExternType]
    ModPod                  -> [OnType, OnExternType]
@@ -256,19 +256,19 @@ applicationSpineInfos expr = go expr []
 -- | The expressions directly inside an expression.
 subexpressions :: Expr a -> [Expr a]
 subexpressions = \case
-   ExpVar {}                     -> []
-   ExpCon {}                     -> []
-   ExpLit {}                     -> []
-   ExpTuple { elements }         -> elements
-   ExpList { elements }          -> elements
-   ExpLambda { lambda }          -> [lambda.body]
+   ExpVar {}                         -> []
+   ExpCon {}                         -> []
+   ExpLit {}                         -> []
+   ExpTuple { elements }             -> elements
+   ExpList { elements }              -> elements
+   ExpLambda { lambda }              -> [lambda.body]
    ExpApp { head = callee, operand } -> [callee, operand]
-   ExpLetIn { letIn }            -> map (.value) letIn.bindings ++ [letIn.bindExpr]
-   ExpMatch { match }            -> match.baseExpr : map (.body) match.matches
-   ExpIfThen { ifThenElse }      -> [ifThenElse.ifExpr, ifThenElse.thenExpr, ifThenElse.elseExpr]
-   ExpRecConstruct { construct } -> map (.value) construct.assigns
-   ExpRecUpdate { update }       -> update.base : map (.value) update.assigns
-   ExpVarGetter { base }         -> [base]
+   ExpLetIn { letIn }                -> map (.value) letIn.bindings ++ [letIn.bindExpr]
+   ExpMatch { match }                -> match.baseExpr : map (.body) match.matches
+   ExpIfThen { ifThenElse }          -> [ifThenElse.ifExpr, ifThenElse.thenExpr, ifThenElse.elseExpr]
+   ExpRecConstruct { construct }     -> map (.value) construct.assigns
+   ExpRecUpdate { update }           -> update.base : map (.value) update.assigns
+   ExpVarGetter { base }             -> [base]
 
 data Getter
    = GetField FieldName
@@ -606,7 +606,7 @@ data SystemDef = SystemDef
    , name       :: SystemName
    , entities   :: [QueriedEntity]
    , retType    :: Located Type
-   , resources :: [Located MarkedType]
+   , resources  :: [Located MarkedType]
    }
    deriving (Eq, Show)
 

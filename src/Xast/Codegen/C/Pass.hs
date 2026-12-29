@@ -115,7 +115,8 @@ codegenRegistration kira app = do
          , not (isUnitType binding.bindType)
          ]
        singletonComponents = filter (`notElem` tags) env.singletons
-       components = L.dedup (termComponents ++ singletonComponents)
+       spawned = [ component | (component, False) <- concatMap spawnedComponents kira ]
+       components = L.dedup (termComponents ++ singletonComponents ++ spawned)
        declarations =
          map (CEcsDeclare . EcsDeclaration EcsComponentId) components
             ++ map (CEcsDeclare . EcsDeclaration EcsTagId) tags
@@ -277,7 +278,7 @@ createsQuit kira =
 isQuitCreated :: KirInstruct -> Bool
 isQuitCreated = \case
    KirSetResource { component } -> component == quitName
-   _                             -> False
+   _                            -> False
 
 -- | @ecs_has_id(world, ecs_id(Std_ControlFlow_Quit), ecs_id(Std_ControlFlow_Quit))@
 quitExists :: CExpr
@@ -437,7 +438,7 @@ codegenOne definedIn kira = do
 
    -- Prototypes first, so functions may call each other in any order
    let functions = systemFns ++ pureFns
-   let declarations = createdSingletonIds kira ++ map CFuncPrototype functions ++ map CFunc functions
+   let declarations = createdSingletonIds kira ++ spawnedComponentIds kira ++ map CFuncPrototype functions ++ map CFunc functions
    let path = moduleHeader kira.moduleName
    let includes = calledModuleHeaders definedIn kira
 
@@ -454,12 +455,36 @@ createdSingletonIds kira =
          in CEcsExtern EcsDeclaration { kind = kind, name = component }
    in map declaration created
 
+-- | The ids of the components the systems and functions of a module give to
+--   new entities. The registration defines them; the module only refers to them.
+spawnedComponentIds :: Kira -> [CDecl]
+spawnedComponentIds kira =
+   let declaration (component, withoutData) =
+         let kind = if withoutData then EcsTagId else EcsComponentId
+         in CEcsExtern EcsDeclaration { kind = kind, name = component }
+   in map declaration (spawnedComponents kira)
+
+-- | Each component given to a new entity in a module, and whether it has no data.
+spawnedComponents :: Kira -> [(KirName, Bool)]
+spawnedComponents kira =
+   let bodies = map (.body.instructs) kira.systems ++ map (.body.instructs) kira.functions
+   in bodies
+      |> concatMap allInstructs
+      |> concatMap spawnComponents
+      |> map (\given -> (given.component, isUnitType given.ty))
+      |> L.dedup
+
+spawnComponents :: KirInstruct -> [KirComponent]
+spawnComponents = \case
+   KirSpawn { components } -> components
+   _                       -> []
+
 -- | The singleton an instruction creates or removes, and whether it has no data.
 singletonChange :: KirInstruct -> Maybe (KirName, Bool)
 singletonChange = \case
    KirSetResource { ty, component }    -> Just (component, isUnitType ty)
    KirRemoveResource { ty, component } -> Just (component, isUnitType ty)
-   _                                    -> Nothing
+   _                                   -> Nothing
 
 -- | The module of every function and system.
 functionModules :: [Kira] -> M.Map KirName Module
@@ -548,7 +573,7 @@ systemInstructions block = case block.term of
 
 isEntityBinding :: KirBinding -> Bool
 isEntityBinding binding = case binding.bindSrc of
-   SrcEntity    -> True
+   SrcEntity   -> True
    SrcResource -> False
 
 -- | The counter of the loop over the entities of a table.
@@ -565,7 +590,7 @@ declareField index binding
    | otherwise =
       let bindingType = typeToCType binding.bindType
           name = case binding.bindSrc of
-            SrcEntity    -> fieldArrayName index
+            SrcEntity   -> fieldArrayName index
             SrcResource -> bindingName (KirBindingId index)
           access = CInvoke (CVar "ecs_field")
             [ CExprArg (CVar "it")
@@ -636,6 +661,9 @@ codegenInstruct = \case
    KirRemoveResource removedType component ->
       pure [CExprStmt (removeSingleton removedType component)]
 
+   KirSpawn { commands, components, dst = KirName entityName } ->
+      pure (spawnEntity (valueToExpr commands) components entityName)
+
    KirConstruct { ty = builtType, ctor = ctor, args = fields, dst = KirName resultName } -> do
       env <- ask
       let value = constructExpr env.types builtType ctor (map valueToExpr fields)
@@ -650,6 +678,43 @@ codegenInstruct = \case
       env <- ask
       let scrutineeExpr = matchedTag env.types arms (valueToExpr scrutinee)
       codegenMatch matchType scrutineeExpr arms fallback dest exhaustive origin
+
+-- | E.g. @ecs_entity_t t5 = ecs_new((*it).world);@, then @ecs_set_id@ for each
+--   component, or @ecs_add_id@ for a tag. @ecs_set_id@ takes the address of
+--   the component, so a constant is copied to a local first.
+spawnEntity
+   :: CExpr  -- ^ the stage, e.g. @(*it).world@
+   -> [KirComponent]
+   -> Text   -- ^ the new entity
+   -> [CStmt]
+spawnEntity world components entityName =
+   let create = CDeclStmt (CStruct "ecs_entity_t") entityName (Just (callNamed "ecs_new" [world]))
+       added = zip [0 ..] components
+         |> concatMap (addComponent world entityName)
+   in create : added
+
+-- | @ecs_add_id@ for a tag, @ecs_set_id@ for a component with data.
+addComponent
+   :: CExpr  -- ^ the stage
+   -> Text   -- ^ the new entity
+   -> (Int, KirComponent)
+   -> [CStmt]
+addComponent world entityName (index, given)
+   | isUnitType given.ty =
+      [CExprStmt (callNamed "ecs_add_id" [world, CVar entityName, CVar given.component.text])]
+   | otherwise = case given.value of
+      KirConst _ ->
+         let local = entityName <> "_c" <> T.pack (show index)
+             copy = CDeclStmt (typeToCType given.ty) local (Just (valueToExpr given.value))
+         in [copy, CExprStmt (setComponent world entityName given (CVar local))]
+      _ -> [CExprStmt (setComponent world entityName given (valueToExpr given.value))]
+
+-- | @ecs_set_id(world, entity, ecs_id(T), sizeof(T), &place)@
+setComponent :: CExpr -> Text -> KirComponent -> CExpr -> CExpr
+setComponent world entityName given place =
+   let size = CInvoke (CVar "sizeof") [CTypeArg (typeToCType given.ty)]
+       arguments = [world, CVar entityName, ecsComponentId given.component, size, CUnary AddrOf place]
+   in callNamed "ecs_set_id" arguments
 
 -- | E.g. @ecs_singleton_set_ptr((*it).world, Main_Counter, &t3)@, or
 --   @ecs_add_id((*it).world, Main_Quit, Main_Quit)@ for a singleton without data.
@@ -804,9 +869,9 @@ codegenMatch matchType scrutinee arms fallback dest exhaustive origin = do
 
       declStmt = case dest of
          _ | isUnitType matchType -> []
-         DestBinding {}    -> []
-         DestField {}      -> []
-         DestLocal localId -> [CDeclStmt (typeToCType matchType) (localName localId) Nothing]
+         DestBinding {}           -> []
+         DestField {}             -> []
+         DestLocal localId        -> [CDeclStmt (typeToCType matchType) (localName localId) Nothing]
 
       switchableTag (TagLit (LitInt _))  = True
       switchableTag (TagLit (LitChar _)) = True
@@ -836,9 +901,9 @@ codegenMatch matchType scrutinee arms fallback dest exhaustive origin = do
 
       goIf :: [KirMatchArm] -> CCodegen (Maybe [CStmt])
       goIf [] = case (fallback, unmatched) of
-         (Just branch, _)              -> Just <$> codegenBranch branch
+         (Just branch, _)                      -> Just <$> codegenBranch branch
          (Nothing, Just stop) | not exhaustive -> pure (Just [stop])
-         _                             -> pure Nothing
+         _                                     -> pure Nothing
       goIf (KirMatchArm { tag = tag, branch = branch } : rest) = do
          armStmts <- codegenBranch branch
          elseStmt <- goIf rest
@@ -883,16 +948,17 @@ valueToExpr (KirVar (KirName name))   = CVar name
 valueToExpr (KirBindingRef bindingId) = CUnary Deref (CVar (bindingName bindingId))
 valueToExpr (KirLocalRef localId)     = CVar (localName localId)
 valueToExpr KirUnit                   = unreachableWith "KirUnit reached codegen, erasure should have removed it"
+valueToExpr KirStage                  = CMember (CUnary Deref (CVar "it")) "world"
 
 tagToExpr :: KirTag -> CExpr
 tagToExpr (TagLit lit) = literalToExpr lit
 tagToExpr (TagCtor ctor) = CVar ctor.inner
 
 literalToExpr :: Literal -> CExpr
-literalToExpr (LitInt int)     = CIntLit int.value
-literalToExpr (LitFloat float) = CFloatLit (realToFrac float)
+literalToExpr (LitInt int)       = CIntLit int.value
+literalToExpr (LitFloat float)   = CFloatLit (realToFrac float)
 literalToExpr (LitDouble double) = CFloatLit double
-literalToExpr lit              = todo__ ("no C representation for literal " ++ show lit)
+literalToExpr lit                = todo__ ("no C representation for literal " ++ show lit)
 
 typeToCType :: Type -> CType
 typeToCType = \case
@@ -917,4 +983,7 @@ namedCType = \case
    "UByte"  -> CUByte
    "Float"  -> CFloat
    "Double" -> CDouble
-   name     -> CStruct name
+   -- the commands of a system are the stage of Flecs it runs with
+   "Commands" -> CPointer (CStruct "ecs_world_t")
+   "Entity"   -> CStruct "ecs_entity_t"
+   name       -> CStruct name

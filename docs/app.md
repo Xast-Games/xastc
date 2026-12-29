@@ -109,7 +109,7 @@ A type of zero size has no C type, so Flecs can hold it only as a tag. Its kind 
 
 - Both `@Tag` and `@Resource` on one type is an error. In Flecs a singleton tag is a tag, but in Xast they are different things: a marker of many entities and the one resource of a world.
 - A zero-sized type used as a component or a resource without either modifier is an error, with the hint: add `@Tag` for a marker of entities, or `@Resource` for a resource.
-- `@Permanent` marks a resource that is never removed, such as `Console` and `Commands`. It is allowed only on a zero-sized `@Resource`; on a type with fields, or without `@Resource`, it is an error. Such a value has no bytes, so nothing creates it, in a standalone program or in a library: the query of a system gets no term for it, and the type exists only for the compiler, which orders the systems by it. A library still exports which of its systems write it, so that the host does not run them together. [decided]
+- `@Permanent` marks a resource that is never removed, such as `Console`. It is allowed only on a zero-sized `@Resource`; on a type with fields, or without `@Resource`, it is an error. Such a value has no bytes, so nothing creates it, in a standalone program or in a library: the query of a system gets no term for it, and the type exists only for the compiler, which orders the systems by it. A library still exports which of its systems write it, so that the host does not run them together. [decided]
 - A resource that only Std may create, such as `Console`, is exported without its constructor (`exports { Console, printInt }`), so another module cannot forge it by writing `Console`. [implemented in `Std.Console`]
 - A resource used as a component of an entity is an error. Flecs 4.1 rejects it too, at run time: the `EcsSingleton` trait allows a singleton only on itself (`CONSTRAINT_VIOLATED`).
 
@@ -150,9 +150,25 @@ The result writes its slots: one write goes straight to its binding; otherwise t
 
 The first function is `printInt (*Console, Int) -> *Console`, an intrinsic of `Std.Console`: the console has no bytes, so only the number is passed. [implemented] `print` with a `String` needs string literals; the large buffer and the flush per frame come with the generated `main`.
 
-## 6. Spawning entities [proposed]
+## 6. Spawning entities
 
-`spawn (*Commands, a) -> *Commands` creates an entity with the component `a`, or with each component of a tuple `(a, b, c)`. It is an intrinsic over `ecs_new` and `ecs_set`, so no type of a set of components is needed.
+`Commands` of `Std.Ecs` is what a running system does to the world. A system takes it after `with` and hands it back in its slot, like any `*R`:
+
+```
+system Populate with *Commands -> Commands;
+system Populate with commands =
+   let (first, _) = spawn commands (Pos 0, Vel 1),
+   let (second, _) = spawn first (Pos 100, Vel 5, Loud)
+   in second;
+```
+
+- `spawn (*Commands, a) -> (*Commands, Entity)` creates an entity with the component `a`, or with each component of a tuple `(a, b, c)`, and returns it. The lowerer turns it into one instruction over `ecs_new`, `ecs_set_id` for a component and `ecs_add_id` for a tag, so no type of a set of components is needed. A component that is only spawned is registered too. [implemented]
+- **What `Commands` is.** Inside a Flecs system, `it->world` is a stage: `ecs_new` and `ecs_set_id` through it go to a queue, which Flecs applies at the next point of synchronization, and `ecs_new` returns the id of the entity at once. So `Commands` is a pointer to that stage, `@Resource extern type Commands`. In a system it has no term in the query and no binding; its value is `(*it).world`, and a function that takes `*Commands` gets the stage as a parameter. Nothing global holds it. [implemented]
+- **Every system has its own.** The stages of Flecs are per thread, so systems that spawn can run in parallel. `*Commands` therefore conflicts with nothing and orders no systems, unlike `*Console`; the `*` and the slot only order the commands inside one system. [decided]
+- **The order of the commands.** The commands of all systems take effect as if the systems ran one after another, in the order they are written (section 2). Today they do run in sequence, through one stage. When systems run in parallel, their queues will be merged in that order, not in the order of the threads, so the result does not depend on the schedule. [decided]
+- **Commands on an entity that is gone.** Despawning an entity that is already despawned does nothing, and so does any other command on it: Flecs drops such commands when it applies the queue. So two systems that despawn the same entity agree. Only two writes of the same component of the same entity depend on the order, which is the order of the systems. [decided]
+- `Commands` cannot be kept after the system, e.g. in a component, as the stage is gone on the next frame. Uniqueness forbids it: the slot of `*Commands` must hold it, so it cannot also be moved elsewhere (`uniqueness-ecs.md`, P16). It is exported without a constructor, so it cannot be forged. [decided]
+- Not yet: `despawn`, adding and removing components of an entity, and an error for a `@Resource` or an unmarked zero-sized type given to `spawn`.
 
 ## 7. Creating and removing a resource
 

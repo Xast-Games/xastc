@@ -9,11 +9,10 @@ How resources such as the console, and systems, fit the ownership model. Section
 **Solution.** Resources are non-copyable values, passed explicitly and written through the result. In a system, each `#( … )` is a query group (one entity), and resources follow after `with`:
 
 ```haskell
-@Resource extern type CommandBuffer;
+@Resource extern type Commands;
 @Resource @Permanent type Console = Console;           -- exported without its constructor
 @Resource type Gravity = Gravity Float;
-fn spawn   (Components, *CommandBuffer) -> *CommandBuffer;
-fn pending (CommandBuffer) -> Int;                        -- a read
+fn spawn   (*Commands, a) -> (*Commands, Entity);         -- app.md, section 6
 
 system Move #(Pos, Vel), #(Camera) with *Console, Gravity -> (
     Pos,          -- group 1: Pos is written, Vel is read

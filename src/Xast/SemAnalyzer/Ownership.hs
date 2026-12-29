@@ -167,7 +167,7 @@ copyRequirement = \case
    variable@(TyVar _) -> pure (CopyableIf (S.singleton variable))
    TyTuple elements   -> mconcat <$> mapM copyRequirement elements
    TyFn {}            -> pure mempty  -- a function that captures nothing
-   type' -> case typeHeadAndArgs type' of
+   type'              -> case typeHeadAndArgs type' of
       Just (typeName, args) -> do
          copyability <- copyabilityOf typeName
          argRequirements <- mapM copyRequirement args
@@ -201,7 +201,7 @@ isZeroSizedType = \case
 
 copyabilityOf :: QualifiedIdent -> SemAnalyzer Copyability
 copyabilityOf typeName = lookupDeclaringModule typeName >>= \case
-   Just (SymbolExternType _ ownership) -> pure ownership.copyability
+   Just (SymbolExternType _ ownership _) -> pure ownership.copyability
    Just symbol | Just typeSignature <- typeSignatureOf symbol -> pure typeSignature.ownership.copyability
    _ -> pure Copyable  -- unknown types are reported elsewhere
 

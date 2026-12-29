@@ -1,0 +1,35 @@
+module Main exports *
+
+use Std.Console { Console, printInt }
+use Std.Ecs { Commands, Entity, spawn }
+
+@Pod
+type Pos = Pos { x : Int };
+
+@Pod
+type Vel = Vel { dx : Int };
+
+--| Marks the entities that are printed twice.
+@Tag
+type Loud = Loud;
+
+--| Runs once, before the first frame: creates three entities.
+@Pipeline(Setup)
+system Populate with *Commands -> Commands;
+system Populate with commands =
+   let (first, _) = spawn commands (Pos 0, Vel 1),
+   let (second, _) = spawn first (Pos 10, Vel 2),
+   let (third, _) = spawn second (Pos 100, Vel 5, Loud)
+   in third;
+
+--| Moves every entity by its velocity.
+system Move #(Pos, Vel) -> Pos;
+system Move pos vel = pos { x = pos.x + vel.dx };
+
+--| Prints where every entity is.
+system Show #(Pos) with *Console -> ((), Console);
+system Show pos with console = ((), printInt console pos.x);
+
+--| Prints the marked entities once more.
+system Shout #(Pos, Loud) with *Console -> ((), Console);
+system Shout pos loud with console = ((), printInt console (0 - pos.x));

@@ -96,9 +96,9 @@ genericFunctionNames program = S.fromList
 
 isPolymorphic :: Type -> Bool
 isPolymorphic = \case
-   TyGnr _          -> True
-   TyInt _          -> True
-   TyApp func arg   -> isPolymorphic func || isPolymorphic arg
-   TyTuple elements -> any isPolymorphic elements
+   TyGnr _             -> True
+   TyInt _             -> True
+   TyApp func arg      -> isPolymorphic func || isPolymorphic arg
+   TyTuple elements    -> any isPolymorphic elements
    TyFn params results -> any isPolymorphic (functionTypes params results)
-   _                -> False
+   _                   -> False

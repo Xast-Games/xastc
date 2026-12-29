@@ -9,6 +9,7 @@ modules = [
     "Std.Char",
     "Std.Console",
     "Std.ControlFlow",
+    "Std.Ecs",
     "Std.Error",
     "Std.Function",
     "Std.Num",

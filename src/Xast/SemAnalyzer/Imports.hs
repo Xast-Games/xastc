@@ -220,10 +220,10 @@ instance Monoid ResolvedExport where
 -- | What an exporting module needs to resolve its export list.
 data ExportContext = ExportContext
    { knownModules :: M.Map Module ModuleInfo
-   , moduleName :: Module                  -- ^ the exporting module
-   , ownSymbols :: M.Map Ident SymbolInfo
-   , imports    :: [Located ImportDef]
-   , location   :: Location                -- ^ of the export list
+   , moduleName   :: Module                  -- ^ the exporting module
+   , ownSymbols   :: M.Map Ident SymbolInfo
+   , imports      :: [Located ImportDef]
+   , location     :: Location                -- ^ of the export list
    }
 
 -- | Sets a module's exports. @exports { .. }@ may list own or imported names;
@@ -236,10 +236,10 @@ resolveInvalidExports (Program (ModuleDef _ moduleName (Located loc exportList))
       ExpSelect items -> do
          let context = ExportContext
                { knownModules = modules
-               , moduleName = moduleName
-               , ownSymbols = ownSymbols
-               , imports    = imports
-               , location   = loc
+               , moduleName   = moduleName
+               , ownSymbols   = ownSymbols
+               , imports      = imports
+               , location     = loc
                }
          resolved <- mapM (resolveExportItem context) items
          let invalid = [ name | Left name <- resolved ]

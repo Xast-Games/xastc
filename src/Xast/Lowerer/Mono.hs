@@ -52,7 +52,7 @@ monoType type' = case splitApp type' of
          return (monomorphicType tupleKirName)
 
       TyFn params results -> functionType <$> mapM monoMarked params <*> mapM monoMarked results
-      _                  -> pure type'
+      _                   -> pure type'
 
 -- | A parameter or result with its type made monomorphic; the mark is kept.
 monoMarked :: MarkedType -> Lowerer MarkedType
@@ -312,7 +312,7 @@ qualifiedCtor resultType ctorName = case splitApp resultType of
 ctorResultTy :: Type -> Type
 ctorResultTy = \case
    TyFn _ results -> joinResults results
-   other         -> other
+   other          -> other
 
 mangle :: TypeInst -> Text
 mangle instance' = T.intercalate "_" (flatName instance'.name : map mangleArg instance'.args)
@@ -328,7 +328,7 @@ mangleArg :: Type -> Text
 mangleArg type' = case splitApp type' of
    (TyCon qualified, [])   -> flatName qualified
    (TyCon qualified, args) -> wrap (mangle (TypeInst qualified args))
-   _                  -> case type' of
+   _                       -> case type' of
       TyTuple elements   -> wrap (mangle (TypeInst (tupleName (length elements)) elements))
       TyFn params results ->
          let token = "fn" <> tshow (length params) <> marksToken params results

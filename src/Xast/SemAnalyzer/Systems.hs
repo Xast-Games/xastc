@@ -219,7 +219,7 @@ writtenTypeProblem
 writtenTypeProblem queried earlier writtenType
    | writtenType `notElem` queried = pure (Just (NotInGroup writtenType))
    | writtenType `elem` earlier    = pure (Just (WrittenTwice writtenType))
-   | otherwise = do
+   | otherwise                     = do
       described <- describeType writtenType
       return $ case described of
          Just description | not description.hasData -> Just (WrittenMarker writtenType)
@@ -232,7 +232,7 @@ data TypeDescription = TypeDescription
    , hasData :: Bool
    }
 
--- | A type that is not declared in Xast: an extern type, a tuple, a generic.
+-- | A type without a declaration of its own: a tuple, a generic.
 otherType :: TypeDescription
 otherType = TypeDescription { role = EcsComponent, hasData = True }
 
@@ -244,6 +244,8 @@ describeType type' = case typeHead type' of
       Just symbol | Just signature <- typeSignatureOf symbol -> do
          noData <- hasNoData qualified signature
          return (Just (TypeDescription signature.ecsRole (not noData)))
+      -- its data is not known, so it is taken to have some
+      Just SymbolExternType { ecsRole } -> pure (Just (TypeDescription ecsRole True))
       _ -> pure (Just otherType)
    Nothing -> pure (Just otherType)
 

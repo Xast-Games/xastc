@@ -14,7 +14,7 @@ import Xast.Utils.Generic ((|>), unreachableWith)
 data EraseResult = EraseResult
    { programs  :: [Kira]
    , types     :: [KirTypeDef]
-   , ecsTags    :: [KirName]  -- ^ zero-sized @Tag and @Resource types: they have no data
+   , ecsTags   :: [KirName]  -- ^ zero-sized @Tag and @Resource types: they have no data
    , resources :: [KirName]  -- ^ every @Resource type, with data or without
    }
 
@@ -47,9 +47,9 @@ eraseZeroSized kira typeDefs =
        erasedKira = L.forEach kira (eraseProgram context)
 
    in EraseResult 
-      { programs   = erasedKira
-      , types      = erasedTypeDefs
-      , ecsTags    = tags
+      { programs  = erasedKira
+      , types     = erasedTypeDefs
+      , ecsTags   = tags
       , resources = resources
       }
 
@@ -83,9 +83,9 @@ data ErasureContext = ErasureContext
 
 -- | State while erasing one function body.
 data ErasureEnv = ErasureEnv
-   { context      :: ErasureContext   -- ^ shared by every function
-   , erasedVars   :: S.Set KirName    -- ^ params and call/field results that were dropped
-   , erasedLocals :: S.Set KirLocalId -- ^ locals that were stored with a zero-sized type
+   { context        :: ErasureContext     -- ^ shared by every function
+   , erasedVars     :: S.Set KirName      -- ^ params and call/field results that were dropped
+   , erasedLocals   :: S.Set KirLocalId   -- ^ locals that were stored with a zero-sized type
    , erasedBindings :: S.Set KirBindingId -- ^ system bindings of zero-sized (tag) components
    }
 
@@ -105,9 +105,9 @@ newErasureContext programs typeDefs =
 -- | Start of a function body: nothing erased yet.
 newErasureEnv :: ErasureContext -> ErasureEnv
 newErasureEnv sharedContext = ErasureEnv
-   { context      = sharedContext
-   , erasedVars   = S.empty
-   , erasedLocals = S.empty
+   { context        = sharedContext
+   , erasedVars     = S.empty
+   , erasedLocals   = S.empty
    , erasedBindings = S.empty
    }
 
@@ -235,41 +235,35 @@ eraseInstructs env instructs =
    in (finalEnv, concat erasedGroups)
 
 eraseInstruct :: ErasureEnv -> KirInstruct -> (ErasureEnv, [KirInstruct])
-eraseInstruct env = \case
-   KirCall resultType callee args out -> eraseCall env resultType callee args out
-   KirConstruct builtType ctor args dst -> eraseConstruct env builtType ctor args dst
-   KirAssign binding value            -> eraseAssign env binding value
-   KirStore storedType dest value     -> eraseStore env storedType dest value
-   KirSetResource setType component value -> (env, [eraseSetResource env setType component value])
-   KirRemoveResource removedType component -> (env, [eraseRemoveResource env removedType component])
-   KirField fieldType src ctor fieldName dst -> eraseField env fieldType src ctor fieldName dst
-   KirMatch matchType scrutinee arms fallback dest exhaustive origin ->
-      eraseMatch env matchType scrutinee arms fallback dest exhaustive origin
+eraseInstruct env instruct = case instruct of
+   KirCall {}           -> eraseCall env instruct
+   KirConstruct {}      -> eraseConstruct env instruct
+   KirAssign {}         -> eraseAssign env instruct
+   KirStore {}          -> eraseStore env instruct
+   KirSetResource {}    -> (env, [eraseSetResource env instruct])
+   KirRemoveResource {} -> (env, [eraseRemoveResource env instruct])
+   KirSpawn {}          -> (env, [eraseSpawn env instruct])
+   KirField {}          -> eraseField env instruct
+   KirMatch {}          -> eraseMatch env instruct
 
 -- | Drops the arguments of erased parameters. A call whose result is
 --   zero-sized stays as a statement without a result.
-eraseCall
-   :: ErasureEnv
-   -> Type
-   -> KirName
-   -> [KirValue]
-   -> Maybe KirName
-   -> (ErasureEnv, [KirInstruct])
-eraseCall env resultType callee args out =
-   let keptArgs = keepCallArgs env callee args
-       resultErased = isZeroSized env.context.zstTypes resultType
-       newResultType = if resultErased then TyTuple [] else resultType
-       newOut = if resultErased then Nothing else out
-       newEnv = case out of
+eraseCall :: ErasureEnv -> KirInstruct -> (ErasureEnv, [KirInstruct])
+eraseCall env call =
+   let keptArgs = keepCallArgs env call.callee call.args
+       resultErased = isZeroSized env.context.zstTypes call.ty
+       newResultType = if resultErased then TyTuple [] else call.ty
+       newOut = if resultErased then Nothing else call.out
+       newEnv = case call.out of
           Just resultName | resultErased -> markVarErased env resultName
           _                              -> env
-       call = KirCall
+       erased = KirCall
           { ty     = newResultType
-          , callee = callee
+          , callee = call.callee
           , args   = keptArgs
           , out    = newOut
           }
-   in (newEnv, [call])
+   in (newEnv, [erased])
 
 -- | The arguments that still exist. A function of the program says which of its
 --   parameters were dropped; an extern function is judged by the values alone.
@@ -282,86 +276,94 @@ keepCallArgs env callee args = case M.lookup callee env.context.signatures of
 
 -- | Building a zero-sized value is dropped, and so are zero-sized fields,
 --   as they are dropped from the type too.
-eraseConstruct :: ErasureEnv -> Type -> CtorName -> [KirValue] -> KirName -> (ErasureEnv, [KirInstruct])
-eraseConstruct env builtType ctor args dst
-   | isZeroSized env.context.zstTypes builtType = (markVarErased env dst, [])
+eraseConstruct :: ErasureEnv -> KirInstruct -> (ErasureEnv, [KirInstruct])
+eraseConstruct env construct
+   | isZeroSized env.context.zstTypes construct.ty = (markVarErased env construct.dst, [])
    | otherwise =
-      let keptArgs = args |> filter (not . isErasedValue env)
-      in (env, [KirConstruct builtType ctor keptArgs dst])
+      let keptArgs = construct.args |> filter (not . isErasedValue env)
+          erased = KirConstruct
+            { ty   = construct.ty
+            , ctor = construct.ctor
+            , args = keptArgs
+            , dst  = construct.dst
+            }
+      in (env, [erased])
 
 -- | Writing an erased value, or writing to an erased binding, does nothing.
-eraseAssign :: ErasureEnv -> KirBindingId -> KirValue -> (ErasureEnv, [KirInstruct])
-eraseAssign env binding value
-   | binding `S.member` env.erasedBindings = (env, [])
-   | isErasedValue env value               = (env, [])
-   | otherwise                             = (env, [KirAssign binding value])
+eraseAssign :: ErasureEnv -> KirInstruct -> (ErasureEnv, [KirInstruct])
+eraseAssign env assign
+   | assign.binding `S.member` env.erasedBindings = (env, [])
+   | isErasedValue env assign.value               = (env, [])
+   | otherwise                                    = (env, [assign])
 
 -- | A resource without data is still created, only without a value.
-eraseSetResource :: ErasureEnv -> Type -> KirName -> KirValue -> KirInstruct
-eraseSetResource env setType component value
-   | isZeroSized env.context.zstTypes setType = KirSetResource (TyTuple []) component KirUnit
-   | otherwise                                = KirSetResource setType component value
+eraseSetResource :: ErasureEnv -> KirInstruct -> KirInstruct
+eraseSetResource env set
+   | isZeroSized env.context.zstTypes set.ty =
+      KirSetResource { ty = TyTuple [], component = set.component, value = KirUnit }
+   | otherwise = set
 
-eraseRemoveResource :: ErasureEnv -> Type -> KirName -> KirInstruct
-eraseRemoveResource env removedType component
-   | isZeroSized env.context.zstTypes removedType = KirRemoveResource (TyTuple []) component
-   | otherwise                                    = KirRemoveResource removedType component
+eraseRemoveResource :: ErasureEnv -> KirInstruct -> KirInstruct
+eraseRemoveResource env removal
+   | isZeroSized env.context.zstTypes removal.ty =
+      KirRemoveResource { ty = TyTuple [], component = removal.component }
+   | otherwise = removal
+
+-- | The commands and the entity always have data; only the components may not.
+eraseSpawn :: ErasureEnv -> KirInstruct -> KirInstruct
+eraseSpawn env spawn =
+   KirSpawn
+      { commands   = spawn.commands
+      , components = map (eraseComponent env) spawn.components
+      , dst        = spawn.dst
+      }
+
+-- | A tag has no data: it is still added, only without a value.
+eraseComponent :: ErasureEnv -> KirComponent -> KirComponent
+eraseComponent env given
+   | isZeroSized env.context.zstTypes given.ty =
+      KirComponent { ty = TyTuple [], component = given.component, value = KirUnit }
+   | otherwise = given
 
 -- | Storing a zero-sized value is dropped. A local that was to hold it becomes
 --   erased, so later uses of that local disappear too.
-eraseStore :: ErasureEnv -> Type -> KirDest -> KirValue -> (ErasureEnv, [KirInstruct])
-eraseStore env storedType dest value
-   | isZeroSized env.context.zstTypes storedType = (markDestErased env dest, [])
-   | otherwise = (env, [KirStore storedType dest value])
+eraseStore :: ErasureEnv -> KirInstruct -> (ErasureEnv, [KirInstruct])
+eraseStore env store
+   | isZeroSized env.context.zstTypes store.ty = (markDestErased env store.dest, [])
+   | otherwise                                 = (env, [store])
 
 -- | Reading a zero-sized field is dropped, and what it would have bound is erased.
-eraseField
-   :: ErasureEnv
-   -> Type
-   -> KirValue
-   -> CtorName
-   -> FieldName
-   -> KirName
-   -> (ErasureEnv, [KirInstruct])
-eraseField env fieldType src ctor fieldName dst
-   | isZeroSized env.context.zstTypes fieldType = (markVarErased env dst, [])
-   | otherwise = (env, [KirField fieldType src ctor fieldName dst])
+eraseField :: ErasureEnv -> KirInstruct -> (ErasureEnv, [KirInstruct])
+eraseField env field
+   | isZeroSized env.context.zstTypes field.ty = (markVarErased env field.dst, [])
+   | otherwise                                 = (env, [field])
 
 -- | A match with a zero-sized result keeps its branches, which may still do
 --   things, but stops producing a value. A match on a zero-sized scrutinee has
 --   only one possible branch, so that branch is taken directly.
-eraseMatch
-   :: ErasureEnv
-   -> Type
-   -> KirValue
-   -> [KirMatchArm]
-   -> Maybe KirBranch
-   -> KirDest
-   -> Bool
-   -> Maybe Location
-   -> (ErasureEnv, [KirInstruct])
-eraseMatch env matchType scrutinee arms fallback dest exhaustive origin =
-   let resultErased = isZeroSized env.context.zstTypes matchType
-       envAfter = if resultErased then markDestErased env dest else env
-   in if isErasedValue env scrutinee
-         then (envAfter, inlineOnlyBranch env resultErased matchType dest arms fallback)
+eraseMatch :: ErasureEnv -> KirInstruct -> (ErasureEnv, [KirInstruct])
+eraseMatch env match =
+   let resultErased = isZeroSized env.context.zstTypes match.ty
+       envAfter = if resultErased then markDestErased env match.dest else env
+   in if isErasedValue env match.scrutinee
+         then (envAfter, inlineOnlyBranch env resultErased match.ty match.dest match.arms match.fallback)
          else
-            let newArms = L.forEach arms $ \arm -> KirMatchArm
+            let newArms = L.forEach match.arms $ \arm -> KirMatchArm
                   { tag    = arm.tag
                   , branch = eraseBranch env resultErased arm.branch
                   }
-                newFallback = fmap (eraseBranch env resultErased) fallback
-                newMatchType = if resultErased then TyTuple [] else matchType
-                match = KirMatch
+                newFallback = fmap (eraseBranch env resultErased) match.fallback
+                newMatchType = if resultErased then TyTuple [] else match.ty
+                erased = KirMatch
                   { ty         = newMatchType
-                  , scrutinee  = scrutinee
+                  , scrutinee  = match.scrutinee
                   , arms       = newArms
                   , fallback   = newFallback
-                  , dest       = dest
-                  , exhaustive = exhaustive
-                  , origin     = origin
+                  , dest       = match.dest
+                  , exhaustive = match.exhaustive
+                  , origin     = match.origin
                   }
-            in (envAfter, [match])
+            in (envAfter, [erased])
 
 -- | The match is on a value that no longer exists, so there was only one
 --   constructor to match: run its branch, then store its value if it has one.
@@ -422,13 +424,14 @@ isErasedValue env = \case
    KirLocalRef localId     -> localId `S.member` env.erasedLocals
    KirBindingRef bindingId -> bindingId `S.member` env.erasedBindings
    KirUnit                 -> True
+   KirStage                -> False
 
 isZeroSized :: S.Set KirName -> Type -> Bool
 isZeroSized zstNames = \case
    TyCon qualified -> KirName qualified.name.inner `S.member` zstNames
-   TyTuple [] -> True
-   TyFn {}    -> False
-   other      -> unreachableWith $ "invalid type in EraseZero phase: " <> show other
+   TyTuple []      -> True
+   TyFn {}         -> False
+   other           -> unreachableWith $ "invalid type in EraseZero phase: " <> show other
 
 zstSet :: [KirTypeDef] -> S.Set KirName
 zstSet typeDefs =
@@ -489,9 +492,9 @@ notUnit _ = True
 fieldTypeName :: Type -> Maybe KirName
 fieldTypeName = \case
    TyCon qualified -> Just (KirName qualified.name.inner)
-   TyFn {}    -> Nothing
-   TyTuple [] -> Nothing
-   other      -> unreachableWith $ "invalid type in EraseZero phase: " <> show other
+   TyFn {}         -> Nothing
+   TyTuple []      -> Nothing
+   other           -> unreachableWith $ "invalid type in EraseZero phase: " <> show other
 
 unhandyField :: M.Map KirName KirTypeDef -> Type -> Bool
 unhandyField typeDefs ty = case fieldTypeName ty of

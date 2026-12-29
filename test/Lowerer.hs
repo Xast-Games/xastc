@@ -430,6 +430,31 @@ systemTests = TestList
       assertEqual "sources" ["entity", "resource"] (map (sourceName . (.bindSrc)) system.bindings)
       assertEqual "written bindings" [0] (writtenBindings system)
 
+   , named "the commands have no binding" $ do
+      system <- lowerEcsSystem
+         [ "system Make with *Commands, Gravity -> Commands;"
+         , "system Make with commands gravity = commands;"
+         ] "T_Make"
+      assertEqual "sources" ["resource"] (map (sourceName . (.bindSrc)) system.bindings)
+      assertEqual "written bindings" [] (writtenBindings system)
+
+   , named "a new entity gets each element of a tuple, through the stage" $ do
+      system <- lowerEcsSystem spawningSystem "T_Make"
+      case [ spawn | spawn@KirSpawn {} <- system.body.instructs ] of
+         [spawn] -> do
+            assertEqual "components" ["T_Pos", "T_Vel", "T_Enemy"] (map (.component.text) spawn.components)
+            assertBool "not the stage" (isStage spawn.commands)
+         found -> assertFailure ("expected one spawn, found " <> show (length found))
+
+   , named "a tag given to a new entity has no data once erased" $ do
+      analysis <- Analyzer.analyze (Analyzer.inModuleWithEcs (Analyzer.ecsTypes ++ spawningSystem)) >>= \case
+         Left errors    -> assertFailure ("unexpected errors: " <> show errors)
+         Right analysis -> pure analysis
+      let (kiras, typeDefs, _) = lowerPrograms analysis
+          erased = eraseZeroSized kiras typeDefs
+          spawned = [ given | KirSpawn { components } <- concatMap (.body.instructs) (concatMap (.systems) erased.programs), given <- components ]
+      assertEqual "tags" [False, False, True] (map (isUnit . (.ty)) spawned)
+
    , named "a system that writes nothing" $ do
       system <- lowerSystem ["system Look #(Pos) with Gravity -> ();", "system Look pos with gravity = ();"] "T_Look"
       assertEqual "written bindings" [] (writtenBindings system)
@@ -497,6 +522,35 @@ lowerSystem declarations name = do
       found    -> assertFailure
          ("expected one system " <> T.unpack name <> ", found " <> show (map (.name.text) found))
 
+-- | A system of module @T@ that uses @Std.Ecs@.
+lowerEcsSystem :: [Text] -> Text -> IO KirSystem
+lowerEcsSystem declarations name = do
+   analysis <- Analyzer.analyze (Analyzer.inModuleWithEcs (Analyzer.ecsTypes ++ declarations)) >>= \case
+      Left errors    -> assertFailure ("unexpected errors: " <> show errors)
+      Right analysis -> pure analysis
+   let (kiras, _, _) = lowerPrograms analysis
+   case filter (\system -> system.name.text == name) (concatMap (.systems) kiras) of
+      [system] -> pure system
+      found    -> assertFailure
+         ("expected one system " <> T.unpack name <> ", found " <> show (map (.name.text) found))
+
+-- | A system that creates an entity with two components and a tag.
+spawningSystem :: [Text]
+spawningSystem =
+   [ "system Make with *Commands -> Commands;"
+   , "system Make with commands = let (after, _) = spawn commands (Pos 1, Vel 2, Enemy) in after;"
+   ]
+
+isStage :: KirValue -> Bool
+isStage = \case
+   KirStage -> True
+   _        -> False
+
+isUnit :: Type -> Bool
+isUnit = \case
+   TyTuple [] -> True
+   _          -> False
+
 -- | The bindings the top level of a system writes, in order, each once
 --   for the fields written one after another.
 writtenBindings :: KirSystem -> [Int]
@@ -510,14 +564,14 @@ writtenBindings system =
 
 writtenBinding :: KirInstruct -> Maybe KirBindingId
 writtenBinding = \case
-   KirStore { dest = DestBinding bindingId }                       -> Just bindingId
+   KirStore { dest = DestBinding bindingId }                          -> Just bindingId
    KirStore { dest = DestField { target = KirBindingRef bindingId } } -> Just bindingId
-   KirMatch { dest = DestBinding bindingId }                       -> Just bindingId
-   _                                                               -> Nothing
+   KirMatch { dest = DestBinding bindingId }                          -> Just bindingId
+   _                                                                  -> Nothing
 
 sourceName :: KirBindingSrc -> String
 sourceName = \case
-   SrcEntity    -> "entity"
+   SrcEntity   -> "entity"
    SrcResource -> "resource"
 
 named :: String -> Assertion -> Test

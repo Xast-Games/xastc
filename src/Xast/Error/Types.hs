@@ -267,9 +267,9 @@ data OwnershipError
       , valueType :: Type
       }
    | SEHandBackBroken
-      { location   :: Location      -- ^ the value in the result slot
+      { location   :: Location            -- ^ the value in the result slot
       , function   :: Maybe FunctionName  -- ^ Nothing for a lambda
-      , resultType :: Type          -- ^ the type of the @*@ result
+      , resultType :: Type                -- ^ the type of the @*@ result
       , problem    :: HandBackProblem
       }
    deriving Show

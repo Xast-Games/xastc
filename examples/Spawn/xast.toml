@@ -1,0 +1,23 @@
+[project]
+name    = "spawn"
+version = "0.1.0"
+author  = "Xast Platform"
+modules = ["Main"]
+
+[api]
+pipelines  = []
+components = []
+
+[app]
+default-pipeline = "Update"
+
+[[app.pipeline]]
+name = "Setup"
+run  = "once"
+
+[[app.pipeline]]
+name = "Update"
+run  = "every-frame"
+
+[app.stop]
+frames = 2

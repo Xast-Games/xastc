@@ -12,7 +12,7 @@ import Control.Monad (filterM, forM, when)
 import Control.Monad.State (gets)
 
 import Data.List (elemIndex, mapAccumL)
-import Data.Maybe (catMaybes, fromMaybe, isJust)
+import Data.Maybe (catMaybes, fromMaybe, isJust, mapMaybe)
 
 import Xast.AST
 import Xast.Lowerer.InPlace (RecordLayout (..), writeInPlace)
@@ -21,7 +21,7 @@ import Xast.Lowerer.Monad (Lowerer, freshKirLocalId, freshKirName)
 import Xast.Lowerer.Mono (instanceFields, mangleCtor, monoType, splitApp, tupleCtor)
 import Xast.Lowerer.Types
 import Xast.SemAnalyzer.Systems (ResultSlot (..), SplitResult (..), optionalResource, resultElements, slotComponents, slotResource, splitSlots, systemSlots)
-import Xast.Utils.Generic (todo__, todoAt__, unreachableWith)
+import Xast.Utils.Generic (todo__, todoAt__, unreachableWith, (|>))
 
 lowerSystem
    :: Module
@@ -32,40 +32,91 @@ lowerSystem module' systemDef impl = do
    when (length systemDef.entities > 1) $
       todoAt__ impl.location.pos "systems over several query groups"
 
-   -- a @Permanent resource has no term, so it gets no binding
-   let terms = systemTerms systemDef
-   permanentTerms <- forM terms (isPermanentType . snd)
-   resources <- filterM (isResourceType . slotResource) (resultElements systemDef.retType.node)
-   let (termWrites, createdWrites) = systemWrites resources systemDef
-   -- a @Permanent resource always exists, so creating it does nothing
-   created <- filterM (fmap not . isPermanentType . (.resource)) createdWrites
-   let termBindings = numberBindings permanentTerms
-       writes = L.forMaybe termWrites (bindingWrite termBindings)
-       writtenIds = S.fromList (map (.binding) writes)
-       boundTerms = [ (bindingId, term) | (Just bindingId, term) <- zip termBindings terms ]
-   bindings <- forM boundTerms (lowerBinding writtenIds)
-
-   -- the parameters of the implementation are the terms, in the same order
-   let entityPatterns = L.forFlat impl.entities $ \(EntityPattern entityBindings) ->
-         map (.pat) entityBindings
-       resourcePatterns = fromMaybe [] impl.with
-       env = M.fromList
-         [ (localId, maybe KirUnit KirBindingRef termBinding)
-         | (termBinding, pattern') <- zip termBindings (entityPatterns ++ resourcePatterns)
-         , Just (ResLocal localId) <- [(patAnnotation pattern').res]
-         ]
+   terms <- systemTerms systemDef
+   (writes, created) <- resultWrites systemDef terms
+   let writtenIds = writes
+         |> map (.binding)
+         |> S.fromList
+   bindings <- terms
+      |> filter hasBinding
+      |> mapM (lowerBinding writtenIds)
 
    match <- case impl.body of
       ExpMatch _ bodyMatch -> pure bodyMatch
       _ -> unreachableWith "a system body is not a `match`"
-   let bodyInfo = exprAnnotation impl.body
+   let env = parameterValues terms impl
+       bodyInfo = exprAnnotation impl.body
    bodyInstrs <- lowerSystemBody env bodyInfo.location bodyInfo.ty writes created match
-   layouts <- writtenLayouts writtenIds boundTerms
+   layouts <- writtenLayouts writtenIds terms
 
    let name = KirName (namespacedName module' impl.name)
    let body = KirBlock { instructs = writeInPlace layouts bodyInstrs, term = KirReturn Nothing }
 
    return KirSystem {..}
+
+-- | A term of a system's query, with its binding.
+data SystemTerm = SystemTerm
+   { source  :: KirBindingSrc
+   , ty      :: Type
+   , binding :: Maybe KirBindingId  -- ^ none for a @Permanent resource and for the commands
+   }
+   deriving Show
+
+-- | The terms of a system's query, in order: the components of each group,
+--   then the resources. A @Permanent resource has no data and the commands are
+--   the stage of the world, so neither gets a binding.
+systemTerms :: SystemDef -> Lowerer [SystemTerm]
+systemTerms systemDef = do
+   let components = L.forFlat systemDef.entities $ \group ->
+         L.forEach group.types $ \component -> (SrcEntity, component.node)
+       resources = L.forEach systemDef.resources $ \resource ->
+         (SrcResource, resource.node.ty)
+       queried = components ++ resources
+   unbound <- mapM (isUnboundTerm . snd) queried
+   let bindings = numberBindings unbound
+   return $ L.forEach (zip queried bindings) $ \((source, termType), binding) ->
+      SystemTerm { source = source, ty = termType, binding = binding }
+
+hasBinding :: SystemTerm -> Bool
+hasBinding term = isJust term.binding
+
+-- | What the result of a system writes to its bindings, and the resources it creates.
+resultWrites :: SystemDef -> [SystemTerm] -> Lowerer ([SystemWrite], [CreatedWrite])
+resultWrites systemDef terms = do
+   resources <- resultElements systemDef.retType.node
+      |> filterM isResourceSlot
+   let (termWrites, createdWrites) = systemWrites resources systemDef
+       writes = termWrites
+         |> mapMaybe (bindingWrite terms)
+   created <- createdWrites
+      |> filterM createsResource
+   return (writes, created)
+
+-- | An element of a result that is a resource, or an @Option@ of one.
+isResourceSlot :: Type -> Lowerer Bool
+isResourceSlot element = isResourceType (slotResource element)
+
+-- | A @Permanent resource always exists, so creating it does nothing.
+createsResource :: CreatedWrite -> Lowerer Bool
+createsResource write = not <$> isPermanentType write.resource
+
+-- | The value of each parameter of the implementation: its parameters are the
+--   terms, in the same order.
+parameterValues :: [SystemTerm] -> SystemImpl LivenessAnalyzed -> M.Map LocalId KirValue
+parameterValues terms impl =
+   let entityPatterns = L.forFlat impl.entities $ \(EntityPattern entityBindings) ->
+         map (.pat) entityBindings
+       resourcePatterns = fromMaybe [] impl.with
+       patterns = entityPatterns ++ resourcePatterns
+   in zip terms patterns
+      |> mapMaybe parameterValue
+      |> M.fromList
+
+-- | The local a parameter binds, with the value of its term.
+parameterValue :: (SystemTerm, Pattern LivenessAnalyzed) -> Maybe (LocalId, KirValue)
+parameterValue (term, pattern') = case (patAnnotation pattern').res of
+   Just (ResLocal localId) -> Just (localId, termValue term)
+   _                       -> Nothing
 
 -- | A term the result of a system writes, and where its value is in the result.
 data TermWrite = TermWrite
@@ -102,22 +153,20 @@ numberBindings unbound =
    in snd (mapAccumL step 0 unbound)
 
 -- | The write of a term with a binding; a term without one has nothing to store.
-bindingWrite :: [Maybe KirBindingId] -> TermWrite -> Maybe SystemWrite
-bindingWrite termBindings write = do
-   bindingId <- termBindings !! write.term
+bindingWrite :: [SystemTerm] -> TermWrite -> Maybe SystemWrite
+bindingWrite terms write = do
+   bindingId <- (terms !! write.term).binding
    Just SystemWrite { binding = bindingId, path = write.path, optional = write.optional }
 
 -- | The record of each written binding whose type has one constructor.
-writtenLayouts
-   :: S.Set KirBindingId
-   -> [(KirBindingId, (KirBindingSrc, Type))]  -- ^ each binding with its term
-   -> Lowerer (M.Map KirBindingId RecordLayout)
-writtenLayouts writtenIds boundTerms = do
-   let written = filter ((`S.member` writtenIds) . fst) boundTerms
-   layouts <- forM written $ \(bindingId, (_, termType)) -> do
-      layout <- recordLayout termType
-      return (fmap (bindingId,) layout)
-   return (M.fromList (catMaybes layouts))
+writtenLayouts :: S.Set KirBindingId -> [SystemTerm] -> Lowerer (M.Map KirBindingId RecordLayout)
+writtenLayouts writtenIds terms = do
+   layouts <- forM terms $ \term -> case term.binding of
+      Just bindingId | bindingId `S.member` writtenIds -> do
+         layout <- recordLayout term.ty
+         return (fmap (bindingId,) layout)
+      _ -> pure Nothing
+   return (layouts |> catMaybes |> M.fromList)
 
 recordLayout :: Type -> Lowerer (Maybe RecordLayout)
 recordLayout termType = case splitApp termType of
@@ -130,6 +179,30 @@ recordLayout termType = case splitApp termType of
             return (Just RecordLayout { ctor = ctor, fields = fields })
          _ -> pure Nothing
    _ -> pure Nothing
+
+-- | A term without a binding: a @Permanent resource, which has no data, or the commands.
+isUnboundTerm :: Type -> Lowerer Bool
+isUnboundTerm termType
+   | isCommandsType termType = pure True
+   | otherwise               = isPermanentType termType
+
+-- | The value of a term in the body: its binding, the stage for the commands,
+--   or nothing for a @Permanent resource.
+termValue :: SystemTerm -> KirValue
+termValue term
+   | isCommandsType term.ty = KirStage
+   | otherwise              = maybe KirUnit KirBindingRef term.binding
+
+-- | @Std.Ecs.Commands@: in a system it is the stage of the world, not a term of its query.
+isCommandsType :: Type -> Bool
+isCommandsType = \case
+   TyCon qualified -> qualified == commandsTypeName
+   _               -> False
+
+commandsTypeName :: QualifiedIdent
+commandsTypeName =
+   let ecsModule = Module [Ident "Std", Ident "Ecs"]
+   in QualifiedIdent { moduleName = Just ecsModule, name = Ident "Commands" }
 
 -- | A type declared @Permanent, which always exists and has no term in a query.
 isPermanentType :: Type -> Lowerer Bool
@@ -146,23 +219,15 @@ hasTypeModifier modifier termType = case termType of
       return (maybe False (\typeDef -> modifier `elem` typeDef.modifiers) template)
    _ -> pure False
 
--- | The terms of a system's query, in order: the components of each group, then the resources.
-systemTerms :: SystemDef -> [(KirBindingSrc, Type)]
-systemTerms systemDef =
-   let components = L.forFlat systemDef.entities $ \group ->
-         map (\component -> (SrcEntity, component.node)) group.types
-       resources = L.forEach systemDef.resources $ \resource ->
-         (SrcResource, resource.node.ty)
-   in components ++ resources
-
-lowerBinding :: S.Set KirBindingId -> (KirBindingId, (KirBindingSrc, Type)) -> Lowerer KirBinding
-lowerBinding writtenIds (bindingId, (source, termType)) = do
-   bindingType <- monoType termType
+lowerBinding :: S.Set KirBindingId -> SystemTerm -> Lowerer KirBinding
+lowerBinding writtenIds term = do
+   bindingType <- monoType term.ty
    component <- case bindingType of
       TyCon qualified -> pure (KirName qualified.name.inner)
       _               -> todo__ "query terms that are not named types"
-   let access = if bindingId `S.member` writtenIds then AccessWrite else AccessRead
-   return KirBinding { bindType = bindingType, bindSrc = source, bindAccess = access, component = component }
+   let isWritten = maybe False (`S.member` writtenIds) term.binding
+       access = if isWritten then AccessWrite else AccessRead
+   return KirBinding { bindType = bindingType, bindSrc = term.source, bindAccess = access, component = component }
 
 -- | Every write of a system: the components its group slots name and its @*@
 --   resources, then the resources it creates.

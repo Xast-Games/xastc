@@ -65,7 +65,7 @@ inferPattern imports ty pattern = case pattern of
             resultTy <- ctorType location symbol
             let (expectedFieldTys, ctorResultTy) = case resultTy of
                   TyFn params results -> (map (.ty) params, joinResults results)
-                  result           -> ([], result)
+                  result              -> ([], result)
 
             unify location ty ctorResultTy
 

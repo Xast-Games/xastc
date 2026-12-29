@@ -21,12 +21,12 @@ import Xast.SemAnalyzer.Types (FuncSig (..), ModuleInfo (..), SymTable (..), Sym
 
 -- | What the check knows at a point of the body.
 data HandBackEnv = HandBackEnv
-   { spans    :: M.Map ConstructorId Int   -- ^ the number of constructors of the type of each constructor
+   { spans    :: M.Map ConstructorId Int      -- ^ the number of constructors of the type of each constructor
    , pairings :: M.Map CalleeId [(Int, Int)]  -- ^ the (result, parameter) pairs of each function, from its declaration
-   , owners  :: M.Map LocalId Int         -- ^ a variable that is a parameter, by the index of that parameter
-   , shapes  :: M.Map Int Shape           -- ^ a parameter that was taken apart, and into what
-   , bundles :: M.Map LocalId [Maybe Int] -- ^ a name for all results of a call: the parameter each result hands back
-   , copies  :: M.Map LocalId Int
+   , owners   :: M.Map LocalId Int            -- ^ a variable that is a parameter, by the index of that parameter
+   , shapes   :: M.Map Int Shape              -- ^ a parameter that was taken apart, and into what
+   , bundles  :: M.Map LocalId [Maybe Int]    -- ^ a name for all results of a call: the parameter each result hands back
+   , copies   :: M.Map LocalId Int
    }
 
 -- | A function that a call names.
@@ -71,7 +71,7 @@ declaredPairings symTable = M.fromList
 
 declared :: SymbolInfo -> [(CalleeId, FuncSig)]
 declared = \case
-   SymbolFn { functionId, funcSig }    -> [(Left functionId, funcSig)]
+   SymbolFn { functionId, funcSig }     -> [(Left functionId, funcSig)]
    SymbolExternFn { externId, funcSig } -> [(Right externId, funcSig)]
    _                                    -> []
 
@@ -84,7 +84,7 @@ checkFunction spans pairings impl definition = do
    let parameters = map (.node) definition.args
    let results    = map (.node) definition.results
    let variables  = parameterVariables impl.body
-   let env = HandBackEnv
+   let env        = HandBackEnv
          { spans  = spans
          , pairings = pairings
          , owners = M.fromList [ (localId, position) | (position, Just localId) <- zip [0 ..] (map localIdOf variables) ]

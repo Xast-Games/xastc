@@ -453,7 +453,7 @@ applyOne head' (info, operand) =
 
 patternNames :: Pattern a -> [VarName]
 patternNames = \case
-   PatVar { name }      -> [name]
+   PatVar { name }       -> [name]
    PatTuple { elements } -> concatMap patternNames elements
    PatList { elements }  -> concatMap patternNames elements
    PatCon { args }       -> concatMap patternNames args
@@ -613,18 +613,18 @@ exprOccurrences = \case
    ExpVar { info, name } -> case info.res of
       Just (ResLocal localId) -> [LocalUse { useId = localId, useName = name }]
       _                       -> []
-   ExpCon {}                     -> []
-   ExpLit {}                     -> []
-   ExpTuple { elements }         -> concatMap exprOccurrences elements
-   ExpList { elements }          -> concatMap exprOccurrences elements
-   ExpLambda { lambda }          -> concatMap (patternOccurrences . (.pat)) lambda.args ++ exprOccurrences lambda.body
+   ExpCon {}                         -> []
+   ExpLit {}                         -> []
+   ExpTuple { elements }             -> concatMap exprOccurrences elements
+   ExpList { elements }              -> concatMap exprOccurrences elements
+   ExpLambda { lambda }              -> concatMap (patternOccurrences . (.pat)) lambda.args ++ exprOccurrences lambda.body
    ExpApp { head = callee, operand } -> exprOccurrences callee ++ exprOccurrences operand
-   ExpLetIn { letIn }            -> concatMap letOccurrences letIn.bindings ++ exprOccurrences letIn.bindExpr
-   ExpMatch { match }            -> exprOccurrences match.baseExpr ++ concatMap wingOccurrences match.matches
-   ExpIfThen { ifThenElse }      -> concatMap exprOccurrences [ifThenElse.ifExpr, ifThenElse.thenExpr, ifThenElse.elseExpr]
-   ExpRecConstruct { construct } -> concatMap (exprOccurrences . (.value)) construct.assigns
-   ExpRecUpdate { update }       -> exprOccurrences update.base ++ concatMap (exprOccurrences . (.value)) update.assigns
-   ExpVarGetter { base }         -> exprOccurrences base
+   ExpLetIn { letIn }                -> concatMap letOccurrences letIn.bindings ++ exprOccurrences letIn.bindExpr
+   ExpMatch { match }                -> exprOccurrences match.baseExpr ++ concatMap wingOccurrences match.matches
+   ExpIfThen { ifThenElse }          -> concatMap exprOccurrences [ifThenElse.ifExpr, ifThenElse.thenExpr, ifThenElse.elseExpr]
+   ExpRecConstruct { construct }     -> concatMap (exprOccurrences . (.value)) construct.assigns
+   ExpRecUpdate { update }           -> exprOccurrences update.base ++ concatMap (exprOccurrences . (.value)) update.assigns
+   ExpVarGetter { base }             -> exprOccurrences base
 
 letOccurrences :: Let Desugared -> [Occurrence]
 letOccurrences binding = patternOccurrences binding.pat ++ exprOccurrences binding.value

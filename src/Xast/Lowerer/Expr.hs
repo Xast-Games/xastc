@@ -59,7 +59,7 @@ lowerExpr env expr = case expr of
                Nothing -> unreachableWith ("unbound local variable " ++ show ident)
          Just (ResFunction _)       -> functionAsValue info ident
          Just (ResExternFunction _) -> functionAsValue info ident
-         _ -> unreachableWith ("variable " ++ show ident ++ " is not resolved to a value")
+         _                          -> unreachableWith ("variable " ++ show ident ++ " is not resolved to a value")
 
    ExpApp info _ _ -> do
       let (callee, args) = applicationSpine expr
@@ -420,7 +420,7 @@ unsupportedDescription = \case
 
 -- | A constructor applied to all its fields.
 lowerConstruct
-   :: Type          -- ^ the monomorphic type built
+   :: Type                 -- ^ the monomorphic type built
    -> LivenessAnalyzed     -- ^ of the constructor
    -> CtorName
    -> [KirValue]    -- ^ the fields
@@ -441,19 +441,83 @@ lowerConstruct builtType info name fields = do
 
 -- | A function call, or an intrinsic call.
 lowerCall
-   :: Type          -- ^ the monomorphic result type
+   :: Type                 -- ^ the monomorphic result type
    -> LivenessAnalyzed     -- ^ of the callee
    -> FunctionName
    -> [KirValue]    -- ^ the arguments
    -> Lowerer ([KirInstruct], KirValue)
 lowerCall resultType info name args = do
-   resultName <- freshKirName
    intrinsic <- lookupIntrinsic info.res
-   callee <- case intrinsic of
-      Just decl -> intrinsicCallee decl info resultType
-      Nothing   -> functionCallee info.res name info.ty
-   let call = KirCall resultType callee args (Just resultName)
-   return ([call], KirVar resultName)
+   case intrinsic of
+      Just decl | decl.name.name == Ident "spawn" -> lowerSpawn resultType info args
+      _ -> do
+         resultName <- freshKirName
+         callee <- case intrinsic of
+            Just decl -> intrinsicCallee decl info resultType
+            Nothing   -> functionCallee info.res name info.ty
+         let call = KirCall resultType callee args (Just resultName)
+         return ([call], KirVar resultName)
+
+-- | @spawn (commands, components)@ gives a new entity the component, or each
+--   element of a tuple of components. Its result is the commands and the entity.
+lowerSpawn
+   :: Type              -- ^ the monomorphic result, @(Commands, Entity)@
+   -> LivenessAnalyzed  -- ^ of the callee, e.g. @fn(*Commands, (Pos, Vel)) -> (*Commands, Entity)@
+   -> [KirValue]        -- ^ the commands and the components
+   -> Lowerer ([KirInstruct], KirValue)
+lowerSpawn resultType info args = case (info.ty, args) of
+   (TyFn [_, given] _, [commands, value]) -> do
+      (readInstructs, components) <- spawnedComponents info.location given.ty value
+      entity <- freshKirName
+      result <- freshKirName
+      let pairCtor = case resultType of
+            TyCon qualified -> qualified.name
+            _               -> unreachableWith "the result of spawn is not a tuple"
+          spawn = KirSpawn
+            { commands   = commands
+            , components = components
+            , dst        = entity
+            }
+          pair = KirConstruct
+            { ty   = resultType
+            , ctor = pairCtor
+            , args = [commands, KirVar entity]
+            , dst  = result
+            }
+      return (readInstructs ++ [spawn, pair], KirVar result)
+   _ -> unreachableWith "spawn without the commands and the components"
+
+-- | The components of a spawned value: each element of a tuple, read out of
+--   it, or the value itself.
+spawnedComponents :: Location -> Type -> KirValue -> Lowerer ([KirInstruct], [KirComponent])
+spawnedComponents location given value = case given of
+   TyTuple elementTypes@(_ : _ : _) -> do
+      elements <- forM (zip [0 ..] elementTypes) $ \(index, elementType) -> do
+         monoElementType <- monoType elementType
+         dst <- freshKirName
+         let readElement = KirField
+               { ty        = monoElementType
+               , src       = value
+               , ctor      = tupleCtor elementTypes
+               , fieldName = tupleFieldName index
+               , dst       = dst
+               }
+         component <- componentOf location monoElementType (KirVar dst)
+         return (readElement, component)
+      return (map fst elements, map snd elements)
+   _ -> do
+      monoGiven <- monoType given
+      component <- componentOf location monoGiven value
+      return ([], [component])
+
+componentOf :: Location -> Type -> KirValue -> Lowerer KirComponent
+componentOf location componentType value = case componentType of
+   TyCon qualified -> pure KirComponent
+      { ty        = componentType
+      , component = KirName qualified.name.inner
+      , value     = value
+      }
+   _ -> todoAt__ location.pos "a component of a new entity that is not a named type"
 
 -- | The name of a called function: prefixed with its declaring module, like
 --   its definition, and for a generic function, with its types here.
@@ -481,7 +545,7 @@ lookupIntrinsic = \case
 intrinsicCallee
    :: IntrinsicDecl
    -> LivenessAnalyzed  -- ^ of the callee; its type here is e.g. @fn(Int, Int) -> Int@
-   -> Type           -- ^ monomorphic result type
+   -> Type              -- ^ monomorphic result type
    -> Lowerer KirName
 intrinsicCallee decl info resultType = do
    when (isFunctionType resultType) $

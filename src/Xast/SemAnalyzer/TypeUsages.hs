@@ -87,19 +87,19 @@ qualifyType imports reportUnknown type' =
    let qualifyInner = qualifyType imports reportUnknown
        qualifyMarkedInner marked = MarkedType marked.mark <$> qualifyInner marked.ty
    in case type' of
-      TyCon (QualifiedIdent (Just _) _) -> pure type'
+      TyCon (QualifiedIdent (Just _) _)   -> pure type'
       TyCon (QualifiedIdent Nothing name) -> do
          declaringModule <- findTypeModule imports name
          case declaringModule of
             Just module' -> pure (typeIn module' name)
             Nothing      -> reportUnknown name >> pure type'
-      TyApp func arg       -> TyApp <$> qualifyInner func <*> qualifyInner arg
-      TyTuple elementTypes -> TyTuple <$> mapM qualifyInner elementTypes
-      TyFn params results  -> functionType <$> mapM qualifyMarkedInner params <*> mapM qualifyMarkedInner results
-      TyGnr _              -> pure type'
-      TyVar _              -> pure type'
-      TyInt _              -> pure type'
-      TyInvalid            -> pure type'
+      TyApp func arg                      -> TyApp <$> qualifyInner func <*> qualifyInner arg
+      TyTuple elementTypes                -> TyTuple <$> mapM qualifyInner elementTypes
+      TyFn params results                 -> functionType <$> mapM qualifyMarkedInner params <*> mapM qualifyMarkedInner results
+      TyGnr _                             -> pure type'
+      TyVar _                             -> pure type'
+      TyInt _                             -> pure type'
+      TyInvalid                           -> pure type'
 
 -- | Rebuilds the signatures of the current module's symbols from the qualified
 --   declarations.

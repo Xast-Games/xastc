@@ -242,17 +242,17 @@ escapeChar = \case
 
 prettyExpr :: CExpr -> Doc ann
 prettyExpr = \case
-   CVar name             -> pretty name
-   CIntLit int           -> prettyIntLit int
-   CFloatLit float       -> pretty float
-   CStringLit text       -> prettyStringLit text
-   CInvoke caller args   -> prettyExpr caller <> parens (commaSeparated (map prettyCArg args))
-   CBinary op left right -> prettyOperand left <+> prettyBinOp op <+> prettyOperand right
-   CUnary op operand     -> prettyUnOp op <> prettyOperand operand
-   CAssign left right    -> prettyExpr left <+> "=" <+> prettyExpr right
-   CMember object member -> prettyMemberObject object <> "." <> pretty member
-   CCompound compoundType initializers  -> prettyCompound compoundType initializers
-   CInitList elements                   -> bracedList (map prettyExpr elements)
+   CVar name                                 -> pretty name
+   CIntLit int                               -> prettyIntLit int
+   CFloatLit float                           -> pretty float
+   CStringLit text                           -> prettyStringLit text
+   CInvoke caller args                       -> prettyExpr caller <> parens (commaSeparated (map prettyCArg args))
+   CBinary op left right                     -> prettyOperand left <+> prettyBinOp op <+> prettyOperand right
+   CUnary op operand                         -> prettyUnOp op <> prettyOperand operand
+   CAssign left right                        -> prettyExpr left <+> "=" <+> prettyExpr right
+   CMember object member                     -> prettyMemberObject object <> "." <> pretty member
+   CCompound compoundType initializers       -> prettyCompound compoundType initializers
+   CInitList elements                        -> bracedList (map prettyExpr elements)
    CConditional condition whenTrue whenFalse -> prettyConditional condition whenTrue whenFalse
 
 -- | A compound literal, e.g. @(Point){ ._0 = x, ._1 = y }@,

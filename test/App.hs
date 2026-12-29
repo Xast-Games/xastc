@@ -200,6 +200,13 @@ runTests = TestList
             hasSource <- doesFileExist (flecsDirectory </> "flecs.c")
             if hasSource then assertExampleOutput "examples/Countdown" "countdown" Debug (ExitFailure 7) else pure ()
 
+   , TestLabel "examples/Spawn creates entities that the next frames move" $ TestCase $
+      lookupEnv "XAST_FLECS" >>= \case
+         Nothing             -> pure ()
+         Just flecsDirectory -> do
+            hasSource <- doesFileExist (flecsDirectory </> "flecs.c")
+            if hasSource then assertExampleOutput "examples/Spawn" "spawn" Debug ExitSuccess else pure ()
+
    , TestLabel "a release build of examples/Countdown prints the same" $ TestCase $
       lookupEnv "XAST_FLECS" >>= \case
          Nothing             -> pure ()

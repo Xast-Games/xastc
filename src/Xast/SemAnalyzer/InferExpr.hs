@@ -146,7 +146,7 @@ inferType imports expression = case expression of
             resType <- ctorType location symbol
             let (fieldTypes, ctorResultTy) = case resType of
                   TyFn params results -> (map (.ty) params, joinResults results)
-                  result           -> ([], result)
+                  result              -> ([], result)
                 fieldTypeOf field = lookup field (zip (fromMaybe [] maybeFieldNames) fieldTypes)
             typedFieldAssigns <- forM assigns $ \(RecAssign fieldName value) -> do
                typedValue <- inferType imports value
@@ -293,7 +293,7 @@ inferLambda imports expectedType location maybeResolution (Lambda args body) = d
    expectedMarks    <- expectedResultMarks expectedType
    let markedArgTypes = zipWith MarkedType marks resolvedArgTypes
    let resultMarks    = fromMaybe (inferredResultMarks typedArgs typedBody) expectedMarks
-   let exprType = functionType markedArgTypes (resultSlotsOf resultMarks resolvedBodyType)
+   let exprType       = functionType markedArgTypes (resultSlotsOf resultMarks resolvedBodyType)
    return $ ExpLambda (TypedInfo location exprType maybeResolution) (Lambda typedArgs typedBody)
 
 -- | The expected parameters, if there are as many as in the lambda.
@@ -344,9 +344,9 @@ resultParts = \case
 -- | The result slots of a lambda: one per mark, split out of a tuple if there are several.
 resultSlotsOf :: [Mark] -> Type -> [MarkedType]
 resultSlotsOf marks bodyType = case (marks, bodyType) of
-   ([mark], _)                                          -> [MarkedType mark bodyType]
+   ([mark], _)                                             -> [MarkedType mark bodyType]
    (_, TyTuple elements) | length elements == length marks -> zipWith MarkedType marks elements
-   _                                                    -> [readOnly bodyType]
+   _                                                       -> [readOnly bodyType]
 
 -- | An omitted @*@ is taken from the expected parameter; a written one stays.
 inheritMark :: Mark -> Mark -> Mark
@@ -456,7 +456,7 @@ recordFieldsOf location recordType = case typeHead recordType of
                   resType <- ctorType location symbol
                   let (fieldTypes, ctorResultTy) = case resType of
                         TyFn params results -> (map (.ty) params, joinResults results)
-                        result           -> ([], result)
+                        result              -> ([], result)
                   unify location ctorResultTy recordType
                   resolvedFieldTypes <- mapM resolve fieldTypes
                   return $ Just (qualified, fieldNames, resolvedFieldTypes)
@@ -489,7 +489,7 @@ positionalFieldsOf location tupleType = case typeHead tupleType of
                   resType <- ctorType location symbol
                   let (fieldTypes, ctorResultTy) = case resType of
                         TyFn params results -> (map (.ty) params, joinResults results)
-                        result           -> ([], result)
+                        result              -> ([], result)
                   unify location ctorResultTy tupleType
                   resolvedFieldTypes <- mapM resolve fieldTypes
                   return $ Just (qualified, resolvedFieldTypes)
