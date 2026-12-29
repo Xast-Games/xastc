@@ -71,6 +71,7 @@ library
         Xast.Lowerer.DecisionTree,
         Xast.Lowerer.Mono,
         Xast.Lowerer.EraseZero,
+        Xast.Lowerer.InPlace,
 
         Xast.App,
 

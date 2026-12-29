@@ -9,7 +9,7 @@ scripts/install-linux.sh              build and install to ~/.local (--dev links
 scripts\install-windows.bat           build and install to %LOCALAPPDATA%\Programs\xastc and add it to PATH
 ```
 
-Building needs cabal and GHC. A program with `[app]` is linked with Flecs: set `XAST_FLECS` to the folder with `flecs.h` and `flecs.c`, or pass `--flecs DIR`.
+Building needs cabal and GHC. A program with `[app]` is linked with Flecs, which comes in `vendor/flecs` (Flecs v4.1.2, MIT) and is installed next to Std. `--flecs DIR` or `XAST_FLECS` picks another one.
 
 ## Usage
 
@@ -94,6 +94,7 @@ xastc dump STAGE [DIR]       print one stage: parsed, desugared, kira or c  (-m 
   - [ ] Lowering of definitions
     - [x] Functions whose body is a `match`
     - [x] Systems with one entity and one written component
+    - [x] Writes of a system in place: only the fields that changed, no copy of the result
     - [ ] Other function bodies
     - [ ] Systems with `with`, several entities or several written components
     - [ ] Systems with `?T`, `!T` and `$T` in queries

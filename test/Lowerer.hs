@@ -5,6 +5,7 @@ module Lowerer where
 import qualified Data.Text as T
 import qualified SemAnalyzer as Analyzer
 
+import Data.List (group)
 import Data.Text (Text)
 
 import Test.HUnit
@@ -23,6 +24,7 @@ tests = TestList
    , TestLabel "Records" recordTests
    , TestLabel "Tuples with zero-sized elements" zeroSizedElementTests
    , TestLabel "Systems" systemTests
+   , TestLabel "Writes in place" inPlaceTests
    ]
 
 tupleTests :: Test
@@ -399,8 +401,15 @@ systemTests = TestList
       assertEqual "access" [AccessWrite, AccessWrite, AccessWrite, AccessRead] (map (.bindAccess) system.bindings)
 
    , named "stores in the order of the result" $ do
+      system <- lowerSystem
+         [ "system Push #(Pos, Vel) with *Console, Gravity -> ((Vel, Pos), Console);"
+         , "system Push pos vel with console gravity = ((Vel 1, Pos 2), Console);"
+         ] "T_Push"
+      assertEqual "written bindings" [1, 0] (writtenBindings system)
+
+   , named "what a binding already holds is not stored" $ do
       system <- lowerSystem fallSystem "T_Fall"
-      assertEqual "written bindings" [1, 0, 2] (writtenBindings system)
+      assertEqual "written bindings" [] (writtenBindings system)
 
    , named "one write goes straight to its binding" $ do
       system <- lowerSystem ["system Move #(Pos, Vel) -> Pos;", "system Move pos vel = Pos 1;"] "T_Move"
@@ -416,7 +425,7 @@ systemTests = TestList
       system <- lowerSystem
          [ "@Singleton @Permanent type Out = Out;"
          , "system Print #(Pos) with *Out, Gravity -> (Pos, Out);"
-         , "system Print pos with out gravity = (pos, out);"
+         , "system Print pos with out gravity = (Pos 1, out);"
          ] "T_Print"
       assertEqual "sources" ["entity", "singleton"] (map (sourceName . (.bindSrc)) system.bindings)
       assertEqual "written bindings" [0] (writtenBindings system)
@@ -424,6 +433,52 @@ systemTests = TestList
    , named "a system that writes nothing" $ do
       system <- lowerSystem ["system Look #(Pos) with Gravity -> ();", "system Look pos with gravity = ();"] "T_Look"
       assertEqual "written bindings" [] (writtenBindings system)
+   ]
+
+inPlaceTests :: Test
+inPlaceTests = TestList
+   [ named "a record update writes only the changed fields" $ do
+      system <- lowerSystem (pointType : ["system Shift #(Point) -> Point;", "system Shift point = point { x = point.y };"]) "T_Shift"
+      assertEqual "written fields" ["x"] (writtenFields system)
+
+   , named "a record built whole writes each field" $ do
+      system <- lowerSystem (pointType : ["system Reset #(Point) -> Point;", "system Reset point = Point { x = 1, y = 2 };"]) "T_Reset"
+      assertEqual "written fields" ["x", "y"] (writtenFields system)
+
+   , named "a field given its own value is not written" $ do
+      system <- lowerSystem (pointType : ["system Keep #(Point) -> Point;", "system Keep point = point { x = point.x, y = 3 };"]) "T_Keep"
+      assertEqual "written fields" ["y"] (writtenFields system)
+
+   , named "the result tuple is not copied" $ do
+      system <- lowerSystem
+         ( pointType :
+            [ "system Step #(Point) with *Console -> (Point, Console);"
+            , "system Step point with console = (point { x = 1 }, console);"
+            ]
+         ) "T_Step"
+      assertEqual "written fields" ["x"] (writtenFields system)
+      assertEqual "instructions" (InstructionCounts { constructs = 0, fields = 0, matches = 0 }) (countInstructions system.body.instructs)
+
+   , named "a whole store when the binding is written in a branch" $ do
+      system <- lowerSystem
+         ( pointType :
+            [ "system Pick #(Point) -> Point;"
+            , "system Pick point = match point.x with 0 -> point { x = 1 }, _ -> point;"
+            ]
+         ) "T_Pick"
+      assertEqual "written bindings" [0] (writtenBindings system)
+      assertEqual "written fields" [] (writtenFields system)
+   ]
+
+-- | A component with two fields.
+pointType :: Text
+pointType = "type Point = Point { x : Int, y : Int };"
+
+-- | The fields of bindings the top level of a system writes, in order.
+writtenFields :: KirSystem -> [Text]
+writtenFields system =
+   [ fieldName.inner
+   | KirStore { dest = DestField { target = KirBindingRef _, fieldName } } <- system.body.instructs
    ]
 
 -- | Two written components, a written resource and a read one.
@@ -442,19 +497,23 @@ lowerSystem declarations name = do
       found    -> assertFailure
          ("expected one system " <> T.unpack name <> ", found " <> show (map (.name.text) found))
 
--- | The bindings the top level of a system writes, in order.
+-- | The bindings the top level of a system writes, in order, each once
+--   for the fields written one after another.
 writtenBindings :: KirSystem -> [Int]
 writtenBindings system =
-   [ bindingId.inner
-   | instruction <- system.body.instructs
-   , Just bindingId <- [writtenBinding instruction]
-   ]
+   let written =
+         [ bindingId.inner
+         | instruction <- system.body.instructs
+         , Just bindingId <- [writtenBinding instruction]
+         ]
+   in map head (group written)
 
 writtenBinding :: KirInstruct -> Maybe KirBindingId
 writtenBinding = \case
-   KirStore { dest = DestBinding bindingId } -> Just bindingId
-   KirMatch { dest = DestBinding bindingId } -> Just bindingId
-   _                                         -> Nothing
+   KirStore { dest = DestBinding bindingId }                       -> Just bindingId
+   KirStore { dest = DestField { target = KirBindingRef bindingId } } -> Just bindingId
+   KirMatch { dest = DestBinding bindingId }                       -> Just bindingId
+   _                                                               -> Nothing
 
 sourceName :: KirBindingSrc -> String
 sourceName = \case

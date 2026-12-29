@@ -1,5 +1,6 @@
 {-# LANGUAGE RecordWildCards #-}
 {-# LANGUAGE LambdaCase #-}
+{-# LANGUAGE TupleSections #-}
 module Xast.Lowerer.Definition where
 
 import qualified Data.Map as M
@@ -10,12 +11,13 @@ import Control.Monad (filterM, forM, when)
 import Control.Monad.State (gets)
 
 import Data.List (elemIndex, mapAccumL)
-import Data.Maybe (fromMaybe)
+import Data.Maybe (catMaybes, fromMaybe)
 
 import Xast.AST
+import Xast.Lowerer.InPlace (RecordLayout (..), writeInPlace)
 import Xast.Lowerer.Match (lowerMatchTo)
 import Xast.Lowerer.Monad (Lowerer, freshKirLocalId, freshKirName)
-import Xast.Lowerer.Mono (monoType, tupleCtor)
+import Xast.Lowerer.Mono (instanceFields, mangleCtor, monoType, splitApp, tupleCtor)
 import Xast.Lowerer.Types
 import Xast.SemAnalyzer.Systems (ResultSlot (..), SplitResult (..), resultElements, slotComponents, splitSlots, systemSlots)
 import Xast.Utils.Generic (todo__, todoAt__, unreachableWith)
@@ -56,9 +58,10 @@ lowerSystem module' systemDef impl = do
       ExpMatch _ bodyMatch -> pure bodyMatch
       _ -> unreachableWith "a system body is not a `match`"
    bodyInstrs <- lowerSystemBody env (exprAnnotation impl.body).ty writes created match
+   layouts <- writtenLayouts writtenIds boundTerms
 
    let name = KirName (namespacedName module' impl.name)
-   let body = KirBlock { instructs = bodyInstrs, term = KirReturn Nothing }
+   let body = KirBlock { instructs = writeInPlace layouts bodyInstrs, term = KirReturn Nothing }
 
    return KirSystem {..}
 
@@ -98,6 +101,30 @@ bindingWrite :: [Maybe KirBindingId] -> TermWrite -> Maybe SystemWrite
 bindingWrite termBindings write = do
    bindingId <- termBindings !! write.term
    Just SystemWrite { binding = bindingId, path = write.path }
+
+-- | The record of each written binding whose type has one constructor.
+writtenLayouts
+   :: S.Set KirBindingId
+   -> [(KirBindingId, (KirBindingSrc, Type))]  -- ^ each binding with its term
+   -> Lowerer (M.Map KirBindingId RecordLayout)
+writtenLayouts writtenIds boundTerms = do
+   let written = filter ((`S.member` writtenIds) . fst) boundTerms
+   layouts <- forM written $ \(bindingId, (_, termType)) -> do
+      layout <- recordLayout termType
+      return (fmap (bindingId,) layout)
+   return (M.fromList (catMaybes layouts))
+
+recordLayout :: Type -> Lowerer (Maybe RecordLayout)
+recordLayout termType = case splitApp termType of
+   (TyCon typeName, _) -> do
+      template <- gets (M.lookup typeName . (.typeTmpls))
+      case fmap (.ctors) template of
+         Just [single] -> do
+            fields <- instanceFields termType
+            let ctor = mangleCtor termType single.name
+            return (Just RecordLayout { ctor = ctor, fields = fields })
+         _ -> pure Nothing
+   _ -> pure Nothing
 
 -- | A type declared @Permanent, which always exists and has no term in a query.
 isPermanentType :: Type -> Lowerer Bool

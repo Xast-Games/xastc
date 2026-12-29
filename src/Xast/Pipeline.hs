@@ -7,32 +7,32 @@ import qualified Data.Text.Lazy as TL
 
 import Control.Applicative ((<|>))
 import Control.Exception (IOException, handle, try)
-import Control.Monad (forM_, unless, when)
+import Control.Monad (filterM, forM_, unless, when)
 import Control.Monad.Except
 import Control.Monad.IO.Class (MonadIO (liftIO))
 
-import Data.Maybe (fromMaybe, isJust, maybeToList)
+import Data.Maybe (fromMaybe, isJust, listToMaybe, maybeToList)
 
-import System.Directory (createDirectoryIfMissing, doesFileExist, getModificationTime, makeAbsolute)
-import System.Environment (lookupEnv)
+import System.Directory (XdgDirectory (XdgData), canonicalizePath, createDirectoryIfMissing, doesFileExist, getModificationTime, getXdgDirectory, makeAbsolute)
+import System.Environment (getExecutablePath, lookupEnv)
 import System.Exit (ExitCode (..))
 import System.FilePath ((</>), takeDirectory)
-import System.Info (os)
 import System.IO
+import System.Info (os)
 import System.Process
 
 import Text.Pretty.Simple (pShowNoColor)
 
-import Xast.App (App, AppScope (..), declaredSystems, resolveApp)
 import Xast.AST
+import Xast.App (App, AppScope (..), declaredSystems, resolveApp)
 import Xast.Codegen.C.Pass (codegen, mainFilename)
 import Xast.Codegen.C.Pretty (debugPrograms, prettyProgram)
 import Xast.Codegen.C.Types (CProgram (..))
+import Xast.Config (ProjectConfig (..), XastConfig (..))
 import Xast.Error.Pretty (Messages (..), MessageFormat (..), Status (..), ToDiagnostic (toDiagnostic), emit, finish, newMessages, printWarnings)
 import Xast.Error.Types (XastError (..))
 import Xast.Lowerer.EraseZero (eraseZeroSized, eraseIntrinsic, EraseResult (..))
 import Xast.Lowerer.Pass (lowerPrograms)
-import Xast.Config (ProjectConfig (..), XastConfig (..))
 import Xast.Lowerer.Types (Kira (..), KirIntrinsicDef)
 import Xast.Package (Package (..), loadPackage, loadPackages, modulePackages, parsePackage, preludeImport)
 import Xast.SemAnalyzer.Pass (fullAnalysis)
@@ -305,11 +305,30 @@ runCompiler compiler arguments made = do
 includeLine :: CProgram -> String
 includeLine program = "#include \"" <> program.path <> "\"\n"
 
--- | The directory with @flecs.h@: @--flecs@, otherwise @XAST_FLECS@.
+-- | The directory with @flecs.h@: @--flecs@, otherwise @XAST_FLECS@,
+--   otherwise the Flecs installed with xastc.
 findFlecs :: Maybe FilePath -> IO (Maybe FilePath)
 findFlecs flecsOption = do
    fromEnvironment <- lookupEnv "XAST_FLECS"
-   return (flecsOption <|> fromEnvironment)
+   case flecsOption <|> fromEnvironment of
+      Just chosen -> pure (Just chosen)
+      Nothing -> do
+         candidates <- defaultFlecsDirectories
+         installed <- filterM (doesFileExist . (</> "flecs.h")) candidates
+         return (listToMaybe installed)
+
+-- | Where the Flecs installed with xastc may be, the same places as Std,
+--   e.g. @~/.local/share/xastc/flecs@.
+defaultFlecsDirectories :: IO [FilePath]
+defaultFlecsDirectories = do
+   binDirectory <- takeDirectory <$> (getExecutablePath >>= canonicalizePath)
+   userData <- getXdgDirectory XdgData ("xastc" </> "flecs")
+   let installPrefix = takeDirectory binDirectory
+   return
+      [ installPrefix </> "share" </> "xastc" </> "flecs"
+      , binDirectory </> "flecs"
+      , userData
+      ]
 
 -- | Prints each module, or only the one asked for.
 dumpModules :: Show a => Maybe Module -> (a -> Module) -> [a] -> IO ()

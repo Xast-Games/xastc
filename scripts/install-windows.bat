@@ -7,10 +7,10 @@ rem
 rem Installs (no administrator rights needed):
 rem   %LOCALAPPDATA%\Programs\xastc\xastc.exe   the compiler (cabal build -O2)
 rem   %LOCALAPPDATA%\Programs\xastc\std\        Std, next to the compiler, where it looks for it
+rem   %LOCALAPPDATA%\Programs\xastc\flecs\      Flecs from vendor\flecs, which programs with [app] are linked with
 rem   and adds %LOCALAPPDATA%\Programs\xastc to the user's PATH.
 rem
-rem Building needs cabal and GHC. Programs with [app] are linked with Flecs:
-rem set XAST_FLECS to the folder with flecs.h and flecs.c, or pass --flecs DIR.
+rem Building needs cabal and GHC. --flecs DIR or XAST_FLECS picks another Flecs.
 rem A previous install is removed completely before the new one takes its place.
 setlocal EnableExtensions
 
@@ -58,6 +58,8 @@ copy /y "%BINARY%" "%STAGE_DIR%\%APP_ID%.exe" >nul
 if errorlevel 1 (set "MESSAGE=could not copy the build to %STAGE_DIR%" & goto fail)
 xcopy "%REPO%\std" "%STAGE_DIR%\std\" /e /i /q /y >nul
 if errorlevel 1 (set "MESSAGE=could not copy Std to %STAGE_DIR%" & goto fail)
+xcopy "%REPO%\vendor\flecs" "%STAGE_DIR%\flecs\" /e /i /q /y >nul
+if errorlevel 1 (set "MESSAGE=could not copy Flecs to %STAGE_DIR%" & goto fail)
 
 if exist "%APP_DIR%" (echo ==^> Replacing the existing install in %APP_DIR%) else (echo ==^> Installing to %APP_DIR%)
 call :remove_app_dir
@@ -69,7 +71,6 @@ powershell -NoProfile -ExecutionPolicy Bypass -Command "$path = [Environment]::G
 if errorlevel 1 (>&2 echo warning: could not add %APP_DIR% to PATH)
 
 echo ==^> Installed. Open a new terminal and run: %APP_ID%
-if not defined XAST_FLECS (>&2 echo warning: XAST_FLECS is not set; building a program with [app] needs --flecs DIR)
 exit /b 0
 
 :uninstall

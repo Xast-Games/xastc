@@ -2,16 +2,16 @@
 # Installs xastc for the current user, or reinstalls it over an existing install.
 #
 #   scripts/install-linux.sh              build and (re)install
-#   scripts/install-linux.sh --dev        the same, but Std is a link to this repo, so edits to std/ apply at once
+#   scripts/install-linux.sh --dev        the same, but Std and Flecs are links to this repo, so edits to std/ apply at once
 #   scripts/install-linux.sh --uninstall  remove an install
 #
 # Installs (no root needed):
 #   ~/.local/share/xastc/bin/xastc        the compiler (cabal build -O2)
 #   ~/.local/share/xastc/std/             Std, where xastc looks for it
+#   ~/.local/share/xastc/flecs/           Flecs from vendor/flecs, which programs with [app] are linked with
 #   ~/.local/bin/xastc                    a link to the compiler
 #
-# Building needs cabal and GHC. Programs with [app] are linked with Flecs:
-# set XAST_FLECS to the folder with flecs.h and flecs.c, or pass --flecs DIR.
+# Building needs cabal and GHC. --flecs DIR or XAST_FLECS picks another Flecs.
 # A previous install is removed completely before the new one takes its place.
 set -euo pipefail
 
@@ -75,8 +75,10 @@ install() {
     cp "$built" "$STAGE_DIR/bin/$APP_ID"
     if $DEV; then
         ln -s "$REPO/std" "$STAGE_DIR/std"
+        ln -s "$REPO/vendor/flecs" "$STAGE_DIR/flecs"
     else
         cp -r "$REPO/std" "$STAGE_DIR/std"
+        cp -r "$REPO/vendor/flecs" "$STAGE_DIR/flecs"
     fi
 
     if [ -e "$APP_DIR" ]; then
@@ -92,7 +94,7 @@ install() {
     [ -e "$BIN_LINK" ] || ln -s "$APP_DIR/bin/$APP_ID" "$BIN_LINK"
 
     if $DEV; then
-        say "Installed, with Std linked to $REPO/std. Run: $APP_ID"
+        say "Installed, with Std and Flecs linked to $REPO. Run: $APP_ID"
     else
         say "Installed. Run: $APP_ID"
     fi
@@ -100,7 +102,6 @@ install() {
         *":$HOME/.local/bin:"*) ;;
         *) warn "$HOME/.local/bin is not on your PATH; run $APP_DIR/bin/$APP_ID or add it" ;;
     esac
-    [ -n "${XAST_FLECS:-}" ] || warn "XAST_FLECS is not set; building a program with [app] needs --flecs DIR"
 }
 
 ACTION="install"

@@ -3,6 +3,7 @@
 module Xast.Lowerer.Expr where
 
 import qualified Data.Map as M
+import qualified Xast.Utils.List as L
 
 import Control.Monad (when, unless, forM, foldM)
 import Control.Monad.State (gets)
@@ -15,7 +16,6 @@ import Xast.Lowerer.Monad (Lowerer, freshKirName, freshKirLocalId)
 import Xast.Lowerer.Mono (monoType, splitApp, mangleCtor, qualifiedCtor, ctorResultTy, requestIntrinsic, requestFunction, tupleCtor, instanceFields)
 import Xast.Lowerer.Types
 import Xast.Utils.Generic (todoAt__, unreachableWith)
-import qualified Xast.Utils.List as L
 
 type LocalEnv = M.Map LocalId KirValue
 

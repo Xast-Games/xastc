@@ -109,7 +109,7 @@ flecsOption :: Parser FilePath
 flecsOption = strOption
    (  long "flecs"
    <> metavar "DIR"
-   <> help "The directory with flecs.h (default: XAST_FLECS)"
+   <> help "The directory with flecs.h (default: XAST_FLECS, then the one installed with xastc)"
    )
 
 stageArgument :: Parser DumpStage

@@ -19,8 +19,8 @@ import Data.List (find)
 import Data.Maybe (fromMaybe, isJust, mapMaybe, maybeToList, listToMaybe)
 import Data.Text (Text)
 
-import Xast.App (App (..), AppPipeline (..))
 import Xast.AST
+import Xast.App (App (..), AppPipeline (..))
 import Xast.Codegen.C.Intrinsics (IntrinsicBody, IntrinsicSite (..), intrinsicBodies)
 import Xast.Codegen.C.Monad (CCodegen, runCodegen, CCodegenEnv (..))
 import Xast.Codegen.C.Types

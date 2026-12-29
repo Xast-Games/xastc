@@ -10,7 +10,6 @@ import Control.Monad (when)
 
 import Data.Aeson (encode, object, (.=))
 import Data.IORef (IORef, modifyIORef', newIORef, readIORef)
-
 import Data.List (intercalate)
 import Data.Text (Text, pack, unpack)
 import Data.Void (Void)
@@ -89,7 +88,7 @@ instance ToDiagnostic XastError where
 
    toDiagnostic XastFlecsNotFound =
       messageOnly "A program with [app] is linked with Flecs, but its directory is not known"
-         [ Hint "Pass --flecs DIR or set XAST_FLECS to the directory with flecs.h and flecs.c" ]
+         [ Hint "Reinstall xastc with scripts/install-linux.sh or scripts\\install-windows.bat, which install Flecs too, or pass --flecs DIR / set XAST_FLECS" ]
 
    toDiagnostic (XastFlecsSourceNotFound directory) =
       messageOnly ("No flecs.c in " <> directory)
