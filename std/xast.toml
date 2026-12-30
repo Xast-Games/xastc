@@ -20,6 +20,7 @@ modules = [
     "Std.Result",
     "Std.String",
     "Std.Trace",
+    "Std.Tuple",
 ]
 
 [api]

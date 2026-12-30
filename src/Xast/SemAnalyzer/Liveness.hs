@@ -401,6 +401,10 @@ analyzeCall neededAfter callee applications usages
          }
       analyzeCall neededAfter callee applications (replicate (length applications) ReadOnly)
 
+   -- the `()` of `f ()`, a call of a function without parameters, is only read
+   | null usages, [_] <- applications =
+      analyzeCall neededAfter callee applications [ReadOnly]
+
    | length applications > length usages = do
       lift $ errSem SENotImplemented
          { location = (exprAnnotation callee).location

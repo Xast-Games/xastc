@@ -28,6 +28,7 @@ tests = TestList
    , TestLabel "Systems" systemTests
    , TestLabel "Writes in place" inPlaceTests
    , TestLabel "Errors" errorTests
+   , TestLabel "Calls" callTests
    ]
 
 tupleTests :: Test
@@ -497,6 +498,28 @@ inPlaceTests = TestList
       assertEqual "written bindings" [0] (writtenBindings system)
       assertEqual "written fields" [] (writtenFields system)
    ]
+
+callTests :: Test
+callTests = TestList
+   [ named "the () of a call without parameters is no argument" $ do
+      functions <- lowerFunctions ["fn g () -> Int;", "fn g = 1;", "fn f () -> Int;", "fn f = g ();"]
+      let calls = functions
+            |> filter (\function -> function.name.text == "T_f")
+            |> concatMap (\function -> allInstructs function.body.instructs)
+            |> filter isCall
+      assertEqual "arguments" [0] (concatMap callArguments calls)
+   ]
+
+isCall :: KirInstruct -> Bool
+isCall = \case
+   KirCall {} -> True
+   _          -> False
+
+-- | The number of arguments of each call.
+callArguments :: KirInstruct -> [Int]
+callArguments = \case
+   KirCall { args } -> [length args]
+   _                -> []
 
 errorTests :: Test
 errorTests = TestList

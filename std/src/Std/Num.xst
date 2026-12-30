@@ -35,3 +35,20 @@ extern type Float;
 
 @Pod
 extern type Double;
+
+--| The smaller of two numbers.
+@Intrinsic
+extern fn min (number, number) -> number;
+
+--| The larger of two numbers.
+@Intrinsic
+extern fn max (number, number) -> number;
+
+--| The absolute value. An unsigned number is its own.
+@Intrinsic
+extern fn abs (number) -> number;
+
+--| The value kept between `low` and `high`: `hp |> clamp 0 100`.
+--| `low` must not be greater than `high`.
+@Intrinsic
+extern fn clamp (number, number, number) -> number;

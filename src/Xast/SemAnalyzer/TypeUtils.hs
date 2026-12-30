@@ -41,9 +41,10 @@ applyTypes location applicantTy operandTy = do
             then resolve (joinResults results)
             else resolve (TyFn restParams results)
 
-      TyFn [] _ -> do
-         errSem (SETooManyArgs location applicantTy')
-         return TyInvalid
+      -- `f ()` calls a function without parameters
+      TyFn [] results -> do
+         unify location (TyTuple []) operandTy
+         resolve (joinResults results)
 
       TyVar varId -> do
          returnTypeVar <- freshTyVar

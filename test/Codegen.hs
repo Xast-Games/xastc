@@ -328,8 +328,36 @@ intrinsicTests = TestList
       source <- sourceOf printingDeclarations
       assertHas source "T_printInt(t1);"
 
+   , TestLabel "min, max and clamp choose by comparing their parameters" $ TestCase $ do
+      types <- generatedFile "xast_types.h" choosingDeclarations
+      assertHas types "return (_a0 < _a1) ? _a0 : _a1;"
+      assertHas types "return (_a0 > _a1) ? _a0 : _a1;"
+      assertHas types "return (_a2 < _a0) ? _a0 : ((_a2 > _a1) ? _a1 : _a2);"
+
+   , TestLabel "abs negates a signed number below zero" $ TestCase $ do
+      types <- generatedFile "xast_types.h" choosingDeclarations
+      assertHas types "int32_t T_abs_T_Int(int32_t _a0) {\n    return (_a0 < 0) ? -_a0 : _a0;"
+
+   , TestLabel "an unsigned number is its own absolute value" $ TestCase $ do
+      types <- generatedFile "xast_types.h" choosingDeclarations
+      assertHas types "uint32_t T_abs_T_UInt(uint32_t _a0) {\n    return _a0;"
+
    , TestLabel "a string literal escapes quotes, backslashes and new lines" $ TestCase $
       assertPrints (CStringLit "a\"b\\c\n") "\"a\\\"b\\\\c\\n\""
+   ]
+
+-- | @min@, @max@, @abs@ and @clamp@ on a signed and an unsigned number.
+choosingDeclarations :: [Text]
+choosingDeclarations =
+   [ "@Pod extern type UInt;"
+   , "@Intrinsic extern fn min (number, number) -> number;"
+   , "@Intrinsic extern fn max (number, number) -> number;"
+   , "@Intrinsic extern fn abs (number) -> number;"
+   , "@Intrinsic extern fn clamp (number, number, number) -> number;"
+   , "fn limits (Int, Int) -> Int;"
+   , "fn limits a b = clamp (min a b) (max a b) (abs a);"
+   , "fn magnitude (UInt) -> UInt;"
+   , "fn magnitude n = abs n;"
    ]
 
 -- | A system that prints a field of a resource through a permanent console.

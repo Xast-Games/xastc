@@ -1,0 +1,10 @@
+module Std.Tuple exports *
+
+fn fst (*(a, b)) -> a;
+fn fst (first, _) = first;
+
+fn snd (*(a, b)) -> b;
+fn snd (_, second) = second;
+
+fn swap (*(a, b)) -> (b, a);
+fn swap (first, second) = (second, first);

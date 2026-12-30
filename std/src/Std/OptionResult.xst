@@ -12,3 +12,8 @@ fn okOr (e, Option a) -> Result a e;
 fn okOr e result = match result with
     Some a -> Ok a,
     _      -> Err e;
+
+fn err (Result a e) -> Option e;
+fn err result = match result with
+    Err e -> Some e,
+    _     -> None;

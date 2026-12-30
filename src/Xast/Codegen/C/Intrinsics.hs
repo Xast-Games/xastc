@@ -44,6 +44,10 @@ intrinsicBodies = M.fromList
    , (Ident "opNeg",        unary negation)
    , (Ident "opNot",        unary logicalNot)
    , (Ident "printInt",     printInt)
+   , (Ident "min",          binary smaller)
+   , (Ident "max",          binary larger)
+   , (Ident "abs",          unary absolute)
+   , (Ident "clamp",        ternary clampBetween)
    ]
 
 -- | Prints a number and a new line. The console parameter is zero-sized,
@@ -64,6 +68,12 @@ binary :: (IntrinsicSite -> CExpr -> CExpr -> CExpr) -> IntrinsicBody
 binary operation site = case site.params of
    [left, right] -> returning (operation site left right)
    _             -> unreachableWith "a binary intrinsic instance without two parameters"
+
+-- | Three parameters; the body returns one expression.
+ternary :: (IntrinsicSite -> CExpr -> CExpr -> CExpr -> CExpr) -> IntrinsicBody
+ternary operation site = case site.params of
+   [first, second, third] -> returning (operation site first second third)
+   _                      -> unreachableWith "a ternary intrinsic instance without three parameters"
 
 -- | One parameter; the body returns one expression.
 unary :: (IntrinsicSite -> CExpr -> CExpr) -> IntrinsicBody
@@ -96,6 +106,33 @@ logical operator site left right =
    let condition = CBinary operator (isTrue site.operandType left) (isTrue site.operandType right)
    in boolFromCondition site.resultType condition
 
+-- | @left < right ? left : right@
+smaller :: IntrinsicSite -> CExpr -> CExpr -> CExpr
+smaller _ left right = choose (CBinary Lt left right) left right
+
+-- | @left > right ? left : right@
+larger :: IntrinsicSite -> CExpr -> CExpr -> CExpr
+larger _ left right = choose (CBinary Gt left right) left right
+
+-- | @value < 0 ? -value : value@; an unsigned number is its own.
+absolute :: IntrinsicSite -> CExpr -> CExpr
+absolute site value
+   | isUnsignedType site.operandType = value
+   | otherwise = choose (CBinary Lt value (CIntLit 0)) (CUnary Neg value) value
+
+-- | @value < low ? low : (value > high ? high : value)@
+clampBetween :: IntrinsicSite -> CExpr -> CExpr -> CExpr -> CExpr
+clampBetween _ low high value =
+   let belowHigh = choose (CBinary Gt value high) high value
+   in choose (CBinary Lt value low) low belowHigh
+
+choose :: CExpr -> CExpr -> CExpr -> CExpr
+choose condition whenTrue whenFalse = CConditional
+   { condition = condition
+   , whenTrue  = whenTrue
+   , whenFalse = whenFalse
+   }
+
 negation :: IntrinsicSite -> CExpr -> CExpr
 negation _ = CUnary Neg
 
@@ -111,6 +148,14 @@ isIntegralType = \case
 
 floatingTypeNames :: [TypeName]
 floatingTypeNames = [Ident "Float", Ident "Double"]
+
+isUnsignedType :: Type -> Bool
+isUnsignedType = \case
+   TyCon qualified -> qualified.name `elem` unsignedTypeNames
+   _               -> False
+
+unsignedTypeNames :: [TypeName]
+unsignedTypeNames = map Ident ["USize", "ULong", "UInt", "UShort", "UByte"]
 
 -- | Converts a C condition to Bool by its constructors, so the result does not
 --   depend on the order of @False@ and @True@ in @Std.Bool@.

@@ -84,6 +84,18 @@ acceptedTests = TestList
       , "fn g = P { x = 1 };"
       ]
 
+   , named "a function without parameters is called with ()" $ assertAnalyzes $ inModule
+      [ "fn g () -> Int;"
+      , "fn g = 1;"
+      , "fn f () -> Int;"
+      , "fn f = g () + g ();"
+      ]
+
+   , named "a parameter without parameters is called with ()" $ assertAnalyzes $ inModule
+      [ "fn f (fn() -> Int) -> Int;"
+      , "fn f make = make () + 1;"
+      ]
+
    , named "applied lambda" $ assertAnalyzes $ inModule
       [ "fn f () -> Int;"
       , "fn f = (.\\x -> x) 1;"
@@ -535,6 +547,20 @@ typeCheckingTests = TestList
    , named "applying something that is not a function" $ assertRejected isNotAFunction $ inModule
       [ "fn f () -> Int;"
       , "fn f = 1 2;"
+      ]
+
+   , named "a function without parameters is a function until it is called" $ assertRejected isTypeError $ inModule
+      [ "fn g () -> Int;"
+      , "fn g = 1;"
+      , "fn f () -> Int;"
+      , "fn f = g;"
+      ]
+
+   , named "a function without parameters is called with () only" $ assertRejected isTypeError $ inModule
+      [ "fn g () -> Int;"
+      , "fn g = 1;"
+      , "fn f () -> Int;"
+      , "fn f = g 1;"
       ]
 
    , named "too many arguments" $ assertRejected isNotAFunction $ inModule

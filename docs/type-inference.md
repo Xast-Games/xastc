@@ -237,6 +237,8 @@ fn warnWith write = write "warn";
 
 A function with a curried type is passed where a flat one is expected by wrapping it in a lambda: in E5, `relay (.\a b -> makeLogger a b)`.
 
+**A function without parameters** has the type `fn() -> r` and is called with `()`: `answer ()`, `makeDefault ()`. Without `()` the name is the function itself, a value of type `fn() -> r`, so `answer` alone is not an `Int`. The `()` is the empty tuple, and it is not passed to the call. Rust calls such a function the same way. It also keeps a function from running where it is only named, which `unwrapOrElse (fn() -> a, Option a)` needs: its argument runs for `None` only. [decided, implemented]
+
 **Not chosen.**
 - *Types equal up to currying*, `fn(A, B) -> C` as `fn(A) -> fn(B) -> C`: unification would be easy, but it loses the marks, the kind of closure and the sharing listed above.
 - *All functions unary*, as in OCaml and Haskell, with the arity checked at run time: it contradicts the parameter list of `TyFn`, the marks by position and closures on the stack.

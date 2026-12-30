@@ -46,3 +46,28 @@ fn flatten opt = match opt with
     Some (Some a) -> Some a,
     Some None     -> None,
     _             -> None;
+
+--| The value, or the result of `makeDefault` for `None`, which is only
+--| evaluated then.
+fn unwrapOrElse (fn() -> a, Option a) -> a;
+fn unwrapOrElse makeDefault opt = match opt with
+    Some a -> a,
+    _      -> makeDefault ();
+
+--| The option itself if it has a value, otherwise `fallback`: `opt |> or fallback`.
+fn or (Option a, Option a) -> Option a;
+fn or fallback opt = match opt with
+    Some a -> Some a,
+    _      -> fallback;
+
+--| Both values, if both are there.
+fn zip (Option a, Option b) -> Option (a, b);
+fn zip first second = match (first, second) with
+    (Some a, Some b) -> Some (a, b),
+    _                -> None;
+
+--| `f` applied to the value, or `default` for `None`.
+fn maybe (b, fn(a) -> b, Option a) -> b;
+fn maybe default f opt = match opt with
+    Some a -> f a,
+    _      -> default;

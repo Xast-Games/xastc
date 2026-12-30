@@ -74,7 +74,10 @@ lowerExpr env expr = case expr of
 
             (instrs, value) <- case callee of
                ExpCon calleeInfo _ ident -> lowerConstruct resultType calleeInfo ident argValues
-               ExpVar calleeInfo _ ident -> lowerCall resultType calleeInfo ident argValues
+               ExpVar calleeInfo _ ident
+                  -- the `()` of `f ()` is no argument
+                  | takesNoParameters calleeInfo.ty -> lowerCall resultType calleeInfo ident []
+                  | otherwise                       -> lowerCall resultType calleeInfo ident argValues
                _ -> todoAt__ info.location.pos "calling anything but a named function"
             return (argInstrs ++ instrs, value)
 
@@ -438,6 +441,11 @@ lowerConstruct builtType info name fields = do
          , dst  = dst
          }
    return ([construct], KirVar dst)
+
+takesNoParameters :: Type -> Bool
+takesNoParameters = \case
+   TyFn [] _ -> True
+   _         -> False
 
 -- | A function call, or an intrinsic call.
 lowerCall

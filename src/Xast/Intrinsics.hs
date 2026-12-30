@@ -30,6 +30,10 @@ intrinsicArities = M.fromList
    , (Ident "opNeg",        1)
    , (Ident "opNot",        1)
    , (Ident "printInt",     2)
+   , (Ident "min",          2)
+   , (Ident "max",          2)
+   , (Ident "abs",          1)
+   , (Ident "clamp",        3)
    ]
 
 -- | Intrinsics the lowerer turns into an instruction instead of a call;
