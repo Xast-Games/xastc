@@ -263,10 +263,27 @@ panicTests = TestList
       assertHas source "__builtin_unreachable();"
       assertBool "a check" (not ("XAST_UNREACHABLE" `T.isInfixOf` source))
 
+   , TestLabel "error prints its message and the place of the call" $ TestCase $ do
+      source <- sourceOf errorDeclarations
+      assertHas source "xast_panic(\"too big\", \"<test>\", 9, 29);"
+
+   , TestLabel "the result of error is declared after the panic, without a value" $ TestCase $ do
+      source <- sourceOf errorDeclarations
+      assertHas source "xast_panic(\"too big\", \"<test>\", 9, 29);\n            int32_t "
+
    , TestLabel "the runtime is in the header every file includes" $ TestCase $ do
       types <- generatedFile "xast_types.h" shapeDeclarations
       assertHas types "_Noreturn __attribute__((cold)) static inline void xast_panic("
       assertHas types "#ifdef NDEBUG\n#define XAST_UNREACHABLE(file, line, column) __builtin_unreachable()"
+   ]
+
+-- | @error@ at line 9, column 29 of module @T@.
+errorDeclarations :: [Text]
+errorDeclarations =
+   [ "extern type String;"
+   , "@Intrinsic extern fn error (String) -> a;"
+   , "fn check (Int) -> Int;"
+   , "fn check n = if n == 3 then error \"too big\" else n;"
    ]
 
 -- | A match on every constructor, at line 8 of module @T@.

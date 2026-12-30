@@ -37,6 +37,7 @@ intrinsicArities = M.fromList
 instructionIntrinsics :: M.Map FunctionName Int
 instructionIntrinsics = M.fromList
    [ (Ident "spawn", 2)
+   , (Ident "error", 1)
    ]
 
 -- | Every intrinsic an @Intrinsic declaration may name, with its parameter count.

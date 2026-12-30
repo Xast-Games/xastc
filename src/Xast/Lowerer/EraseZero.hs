@@ -243,6 +243,7 @@ eraseInstruct env instruct = case instruct of
    KirSetResource {}    -> (env, [eraseSetResource env instruct])
    KirRemoveResource {} -> (env, [eraseRemoveResource env instruct])
    KirSpawn {}          -> (env, [eraseSpawn env instruct])
+   KirPanic {}          -> erasePanic env instruct
    KirField {}          -> eraseField env instruct
    KirMatch {}          -> eraseMatch env instruct
 
@@ -324,6 +325,19 @@ eraseComponent env given
    | isZeroSized env.context.zstTypes given.ty =
       KirComponent { ty = TyTuple [], component = given.component, value = KirUnit }
    | otherwise = given
+
+-- | The panic stays; a zero-sized result it stands for is erased.
+erasePanic :: ErasureEnv -> KirInstruct -> (ErasureEnv, [KirInstruct])
+erasePanic env panic
+   | isZeroSized env.context.zstTypes panic.ty =
+      let erased = KirPanic
+            { ty       = TyTuple []
+            , message  = panic.message
+            , location = panic.location
+            , dst      = panic.dst
+            }
+      in (markVarErased env panic.dst, [erased])
+   | otherwise = (env, [panic])
 
 -- | Storing a zero-sized value is dropped. A local that was to hold it becomes
 --   erased, so later uses of that local disappear too.

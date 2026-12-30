@@ -236,6 +236,7 @@ usedValues = \case
    KirSetResource { value }          -> [value]
    KirRemoveResource {}              -> []
    KirSpawn { commands, components } -> commands : map (.value) components
+   KirPanic {}                       -> []
    KirField { src }                  -> [src]
    KirMatch { scrutinee, arms, fallback, dest } ->
       let branches = map (.branch) arms ++ maybeToList fallback
@@ -263,6 +264,7 @@ mapValues change = \case
    KirStore {..}                -> KirStore { dest = mapDest change dest, value = change value, .. }
    KirSetResource {..}          -> KirSetResource { value = change value, .. }
    removal@KirRemoveResource {} -> removal
+   panic@KirPanic {}            -> panic
    KirSpawn {..}                -> KirSpawn
       { commands   = change commands
       , components = map (mapComponent change) components

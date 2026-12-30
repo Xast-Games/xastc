@@ -2,5 +2,7 @@ module Std.Error exports *
 
 use Std.String { String } 
 
--- @Intrinsic
+--| Ends the program with the message and the place of the call.
+--| For now the message is a literal.
+@Intrinsic
 extern fn error (String) -> a;

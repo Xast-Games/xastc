@@ -664,6 +664,11 @@ codegenInstruct = \case
    KirSpawn { commands, components, dst = KirName entityName } ->
       pure (spawnEntity (valueToExpr commands) components entityName)
 
+   KirPanic { ty, message, location, dst = KirName resultName }
+      | isUnitType ty -> pure [panicAt message location]
+      -- the result is never given a value: nothing runs after the panic
+      | otherwise -> pure [panicAt message location, CDeclStmt (typeToCType ty) resultName Nothing]
+
    KirConstruct { ty = builtType, ctor = ctor, args = fields, dst = KirName resultName } -> do
       env <- ask
       let value = constructExpr env.types builtType ctor (map valueToExpr fields)

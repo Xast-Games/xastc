@@ -117,7 +117,8 @@ xastc flecs                  compile Flecs next to its flecs.c, for debug and re
     - [ ] C strings for `const char*` parameters
     - [ ] A shim header for what C cannot link to by name: macros and constants (`KEY_SPACE`, `RAYWHITE`)
     - [ ] `Char`, `String`, list and tuple literals
-    - [ ] `error`: print the message and the location, then abort (`docs/semantics.md`)
+    - [x] `error` with a literal message: print it with the location, then abort (`docs/semantics.md`, 2)
+    - [ ] Messages: `{expr}` in a literal, `Message` on the stack, `print`, `@TrackCaller` (`docs/semantics.md`, 2.1)
     - [x] Debug and release builds (`--release`); a debug build stops at an unreachable arm of a `match` with its file, line and column (`docs/app.md`, 8)
     - [ ] Integer overflow: abort in debug, wrap in release; `wrapping*`, `saturating*`, `checked*` in `Std.Num`; division by zero always aborts (`docs/semantics.md`, 3)
     - [x] A system loops over every entity of a table (`docs/app.md`, 4)

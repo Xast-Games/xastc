@@ -256,6 +256,13 @@ data KirInstruct
       , components :: [KirComponent]
       , dst        :: KirName  -- ^ the new entity
       }
+   -- | Ends the program with a message and the place in the source.
+   | KirPanic
+      { ty       :: Type      -- ^ what the call would give; @()@ once erased
+      , message  :: Text
+      , location :: Location  -- ^ of the call
+      , dst      :: KirName   -- ^ stands for the result, which never exists
+      }
    | KirField 
       { ty        :: Type 
       , src       :: KirValue

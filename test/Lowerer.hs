@@ -12,9 +12,11 @@ import Test.HUnit
 
 import Xast.AST (BindingAccess (..), Ident (..), Type (..))
 import Xast.Lowerer.EraseZero (EraseResult (..), eraseZeroSized)
+import Xast.Lowerer.InPlace (allInstructs)
 import Xast.Lowerer.Pass (lowerPrograms)
 import Xast.Lowerer.Types
 import Xast.SemAnalyzer.Types (AnalysisResult)
+import Xast.Utils.Generic ((|>))
 
 tests :: Test
 tests = TestList
@@ -25,6 +27,7 @@ tests = TestList
    , TestLabel "Tuples with zero-sized elements" zeroSizedElementTests
    , TestLabel "Systems" systemTests
    , TestLabel "Writes in place" inPlaceTests
+   , TestLabel "Errors" errorTests
    ]
 
 tupleTests :: Test
@@ -494,6 +497,51 @@ inPlaceTests = TestList
       assertEqual "written bindings" [0] (writtenBindings system)
       assertEqual "written fields" [] (writtenFields system)
    ]
+
+errorTests :: Test
+errorTests = TestList
+   [ named "error ends the program with its message" $ do
+      functions <- lowerFunctions (errorDeclarations ++ checkFunction)
+      case panicsOf "T_check" functions of
+         [panic] -> do
+            assertEqual "message" "too big" panic.message
+            assertBool "no result type" (not (isUnit panic.ty))
+         found -> assertFailure ("expected one panic, found " <> show (length found))
+
+   , named "the panic stays when its result has no data" $ do
+      erased <- lowerAndErase
+         (errorDeclarations ++ ["type Done = Done;", "fn stop (Int) -> Done;", "fn stop n = if n == 3 then error \"stop\" else Done;"])
+      let functions = concatMap (.functions) erased.programs
+      case panicsOf "T_stop" functions of
+         [panic] -> assertBool "a result type" (isUnit panic.ty)
+         found   -> assertFailure ("expected one panic, found " <> show (length found))
+   ]
+
+-- | @String@ and @error@ as @Std@ declares them.
+errorDeclarations :: [Text]
+errorDeclarations =
+   [ "extern type String;"
+   , "@Intrinsic extern fn error (String) -> a;"
+   ]
+
+checkFunction :: [Text]
+checkFunction =
+   [ "fn check (Int) -> Int;"
+   , "fn check n = if n == 3 then error \"too big\" else n;"
+   ]
+
+-- | The panics of a function, inside its branches too.
+panicsOf :: Text -> [KirFunction] -> [KirInstruct]
+panicsOf name functions =
+   functions
+      |> filter (\function -> function.name.text == name)
+      |> concatMap (\function -> allInstructs function.body.instructs)
+      |> filter isPanic
+
+isPanic :: KirInstruct -> Bool
+isPanic = \case
+   KirPanic {} -> True
+   _           -> False
 
 -- | A component with two fields.
 pointType :: Text

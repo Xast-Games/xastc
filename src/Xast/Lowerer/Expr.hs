@@ -444,12 +444,13 @@ lowerCall
    :: Type                 -- ^ the monomorphic result type
    -> LivenessAnalyzed     -- ^ of the callee
    -> FunctionName
-   -> [KirValue]    -- ^ the arguments
+   -> [KirValue]           -- ^ the arguments
    -> Lowerer ([KirInstruct], KirValue)
 lowerCall resultType info name args = do
    intrinsic <- lookupIntrinsic info.res
    case intrinsic of
       Just decl | decl.name.name == Ident "spawn" -> lowerSpawn resultType info args
+      Just decl | decl.name.name == Ident "error" -> lowerError resultType info args
       _ -> do
          resultName <- freshKirName
          callee <- case intrinsic of
@@ -486,6 +487,24 @@ lowerSpawn resultType info args = case (info.ty, args) of
             }
       return (readInstructs ++ [spawn, pair], KirVar result)
    _ -> unreachableWith "spawn without the commands and the components"
+
+-- | @error "message"@ ends the program at the place of the call.
+lowerError
+   :: Type              -- ^ the monomorphic result, which never exists
+   -> LivenessAnalyzed  -- ^ of the callee
+   -> [KirValue]        -- ^ the message
+   -> Lowerer ([KirInstruct], KirValue)
+lowerError resultType info args = case args of
+   [KirConst (TagLit (LitString message))] -> do
+      dst <- freshKirName
+      let panic = KirPanic
+            { ty       = resultType
+            , message  = message
+            , location = info.location
+            , dst      = dst
+            }
+      return ([panic], KirVar dst)
+   _ -> todoAt__ info.location.pos "a message of `error` that is not a string literal"
 
 -- | The components of a spawned value: each element of a tuple, read out of
 --   it, or the value itself.
