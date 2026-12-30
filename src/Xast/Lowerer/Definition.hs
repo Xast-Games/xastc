@@ -395,8 +395,12 @@ readPath valueType value = \case
          return (readElement : restInstrs, restValue, restType)
       _ -> unreachableWith "a path into a system result that is not a tuple"
 
-lowerFunction :: KirName -> FuncImpl LivenessAnalyzed -> Lowerer KirFunction
-lowerFunction name impl = do
+lowerFunction
+   :: KirName
+   -> Bool  -- ^ whether it is written @Inline
+   -> FuncImpl LivenessAnalyzed
+   -> Lowerer KirFunction
+lowerFunction name inlined impl = do
    match <- case impl.body of
       ExpMatch _ matchExpr -> pure matchExpr
       _ -> unreachableWith "a function body is not a `match`"

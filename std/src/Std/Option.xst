@@ -6,11 +6,13 @@ use Std.Error { error }
 @Copyable 
 type Option a = Some a | None;
 
+@Inline
 fn isSome (Option a) -> Bool;
 fn isSome opt = match opt with
     Some _ -> True,
     _      -> False;
 
+@Inline
 fn isNone (Option a) -> Bool;
 fn isNone opt = match opt with
     Some _ -> False,
@@ -21,21 +23,25 @@ fn unwrap opt = match opt with
     Some a -> a,
     _      -> error "trying to unwrap on `None`";
 
+@Inline
 fn unwrapOr (a, Option a) -> a;
 fn unwrapOr b opt = match opt with 
     Some a -> a,
     _      -> b;
 
+@Inline
 fn map (fn(a) -> b, Option a) -> Option b;
 fn map f opt = match opt with
     Some a -> Some (f a),
     _      -> None;
 
+@Inline
 fn filter (fn(a) -> Bool, Option a) -> Option a;
 fn filter f opt = match opt with
     Some a -> if f a then Some a else None,
     _      -> None;
 
+@Inline
 fn andThen (fn(a) -> Option b, Option a) -> Option b;
 fn andThen f opt = match opt with
     Some a -> f a,
@@ -55,6 +61,7 @@ fn unwrapOrElse makeDefault opt = match opt with
     _      -> makeDefault ();
 
 --| The option itself if it has a value, otherwise `fallback`: `opt |> or fallback`.
+@Inline
 fn or (Option a, Option a) -> Option a;
 fn or fallback opt = match opt with
     Some a -> Some a,
@@ -67,6 +74,7 @@ fn zip first second = match (first, second) with
     _                -> None;
 
 --| `f` applied to the value, or `default` for `None`.
+@Inline
 fn maybe (b, fn(a) -> b, Option a) -> b;
 fn maybe default f opt = match opt with
     Some a -> f a,

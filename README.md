@@ -108,6 +108,7 @@ xastc flecs                  compile Flecs next to its flecs.c, for debug and re
     - [x] Constructors and field reads
     - [x] `match`
     - [x] Functions, with one header per module
+    - [x] Functions and systems seen only in their translation unit; an `@Inline` function is inlined at every call
     - [x] Intrinsics
     - [x] Systems, components and tags (Flecs)
     - [x] Check of the generated C with a C compiler

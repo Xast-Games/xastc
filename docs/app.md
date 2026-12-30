@@ -121,7 +121,8 @@ The checks of the modifiers and of system signatures are implemented (`SemAnalyz
 
 - the id of each type is declared once (`ECS_COMPONENT_DECLARE`, or `ECS_TAG_DECLARE` for a type without data) and defined in the function;
 - each resource gets the `EcsSingleton` trait;
-- each system is registered with one term per binding, in the order of the signature: the components of its group, then its resources. For now every system runs in the phase of every frame (`EcsOnUpdate`), in the order of registration, until the pipelines of `[app]` place them.
+- each system is registered with one term per binding, in the order of the signature: the components of its group, then its resources. After them come terms without a source, which only tell Flecs what the system uses and what its commands change: its resources, then the resources it creates or removes and the components it spawns, also in the functions it calls. Flecs then applies the commands before the next system that uses what they change, not at the end of the frame. [implemented]
+- For now every system runs in the phase of every frame (`EcsOnUpdate`), in the order of registration, until the pipelines of `[app]` place them.
 
 ## 4. A system in C
 
@@ -190,7 +191,7 @@ system Setup with console = (printInt 0 console, Counter { n = 10, step = 5 });
 
 - The created resources come last. A resource is never a component of a group, and one taken after `with` has its own slot, so the trailing resources that are not taken are the created ones.
 - A read resource (`with Counter`) cannot be returned: its slot does not exist, and it is not created either, as it is taken.
-- The system needs no term for it, so it runs whether the resource exists or not. The value is set after the system, as every change of the world inside a Flecs system is.
+- The system needs no term for it, so it runs whether the resource exists or not. The value is set before the next system that uses the resource, as the commands of every system are (section 3).
 - A `@Permanent` resource always exists, so returning it creates nothing.
 
 A system removes a resource through its result slot, so no type is passed as an argument. The slot of a `*R` may be `Option R`: `Some r` hands the resource back, and `None` removes it. [implemented]
@@ -202,8 +203,25 @@ system Cleanup gravity = if gravity.g == 0 then None else Some gravity;
 
 - The type is already written in the signature (`with *Gravity`), so there is no `removeResource` and no syntax for a type argument.
 - A read resource (`with Gravity`) has no slot, so a system that only reads it cannot remove it.
-- The removal takes effect after the system, as every change of the world inside a Flecs system does.
+- The removal takes effect before the next system that uses the resource, as the commands of every system do (section 3).
 - A system whose resource does not exist does not run: Flecs matches no singleton for its term.
+
+A system with a query group cannot remove a resource: an `Option` in the slot of its `*R` is an error. The removal waits until the system ends, so the entities after the one that returned `None` would still use the resource, and their changes to it would be lost. Such a system creates a resource without data as a mark, and a system without a group removes both: [implemented]
+
+```
+@Resource
+type Exhausted = Exhausted;
+
+system Spend #(Pos) with *Budget -> (Budget, Option Exhausted);
+system Spend pos with budget =
+   (budget { n = budget.n + pos.x }, thenSome Exhausted (pos.x == 3));
+
+system Drop with *Budget, *Exhausted -> (Option Budget, Option Exhausted);
+system Drop with budget exhausted = (None, None);
+```
+
+- A system with a group may create a resource: each entity that returns `Some` replaces it, so the last one wins. A mark without data is the same whoever creates it, so for it the order does not matter. [implemented]
+- Under `@Parallel` a system with a group writes no resource, created ones included, since the entities would race for it. [proposed]
 
 A `@Permanent` resource (section 3) is never removed or created: an `Option` slot for it is an error. [implemented]
 

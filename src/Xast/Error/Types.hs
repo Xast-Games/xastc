@@ -323,6 +323,12 @@ data SystemError
       , name         :: SystemName
       , resourceType :: Type
       }
+   -- | @Option@ in the slot of a @*@ resource of a system with a query group.
+   | SERemovalWithGroup
+      { location     :: Location  -- ^ the result type
+      , name         :: SystemName
+      , resourceType :: Type
+      }
    deriving Show
 
 -- | Why the slot of a query group is not the components the group writes.

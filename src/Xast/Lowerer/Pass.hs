@@ -8,13 +8,15 @@ import Control.Monad (forM)
 import Control.Monad.Identity (Identity(runIdentity))
 import Control.Monad.State (gets, modify)
 
+import Data.Maybe (mapMaybe)
+
 import Xast.AST
 import Xast.Lowerer.Definition (lowerFunction, lowerSystem)
 import Xast.Lowerer.Monad (Lowerer, runLowerer)
 import Xast.Lowerer.Mono (drainTypes, requestTagTypes, substituteTypeParams, mangle, lookupFunctionTemplate)
 import Xast.Lowerer.Types
 import Xast.SemAnalyzer.Types (AnalysisResult (..))
-import Xast.Utils.Generic (unreachableWith)
+import Xast.Utils.Generic (unreachableWith, (|>))
 
 lowerPrograms :: AnalysisResult -> ([Kira], [KirTypeDef], [KirIntrinsicDef])
 lowerPrograms analysis =
@@ -39,7 +41,8 @@ drainFunctions = gets (.funcQueue) >>= \case
       template <- lookupFunctionTemplate request.instance'.name
 
       let impl = fmap (substituteInfo request.typeParams) template.impl
-      function <- lowerFunction (KirName (mangle request.instance')) impl
+      let inlined = ModInline `elem` template.signature.modifiers
+      function <- lowerFunction (KirName (mangle request.instance')) inlined impl
       recordInstance template.moduleName function
       drainFunctions
 
@@ -73,17 +76,29 @@ lowerProgram program = do
          ]
 
    let systemDefs = M.fromList [ (systemDef.name, systemDef) | StmtSystem (SysDef systemDef) <- program.stmts ]
+   let inlinedFunctions = inlinedFunctionNames program
    systems   <- forM systemImpls $ \impl ->
       let systemDef = M.findWithDefault (unreachableWith "a system implementation without a definition") impl.name systemDefs
       in lowerSystem program.moduleDef.name systemDef impl
    functions <- forM funcImpls $ \impl ->
       let name = KirName (namespacedName program.moduleDef.name impl.name)
-      in lowerFunction name impl
+      in lowerFunction name (impl.name `S.member` inlinedFunctions) impl
 
    return $ Kira
       program.moduleDef.name
       systems
       functions
+
+-- | Functions written @Inline.
+inlinedFunctionNames :: Program LivenessAnalyzed -> S.Set FunctionName
+inlinedFunctionNames program = program.stmts
+   |> mapMaybe inlinedFunctionName
+   |> S.fromList
+
+inlinedFunctionName :: Stmt LivenessAnalyzed -> Maybe FunctionName
+inlinedFunctionName = \case
+   StmtFunc (FnDef funcDef) | ModInline `elem` funcDef.modifiers -> Just funcDef.name
+   _                                                           -> Nothing
 
 -- | Functions with a generic, @number@ or @concatenative@ in their signature.
 --   Skipped until function monomorphization lowers them per use.

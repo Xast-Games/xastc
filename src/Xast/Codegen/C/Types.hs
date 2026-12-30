@@ -69,8 +69,10 @@ data CFunction = CFunction
    deriving Show
 
 data CLinkage
-   = CExternal      -- visible to other translation units
-   | CStaticInline  -- static inline, for a function defined in a header
+   = CExternal            -- visible to other translation units
+   | CStatic              -- seen only in its translation unit
+   | CStaticInline        -- static inline, for a function defined in a header
+   | CStaticAlwaysInline  -- static inline, inlined at every call
    deriving Show
 
 data CFuncArg = CFuncArg

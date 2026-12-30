@@ -3,16 +3,19 @@ module Std.OptionResult exports *
 use Std.Option { Option, Some, None }
 use Std.Result { Result, Ok, Err }
 
+@Inline
 fn ok (Result a e) -> Option a;
 fn ok result = match result with
     Ok a -> Some a,
     _    -> None;
 
+@Inline
 fn okOr (e, Option a) -> Result a e;
 fn okOr e result = match result with
     Some a -> Ok a,
     _      -> Err e;
 
+@Inline
 fn err (Result a e) -> Option e;
 fn err result = match result with
     Err e -> Some e,

@@ -4,7 +4,7 @@ module Xast.SemAnalyzer.Systems where
 
 import qualified Data.Set as S
 
-import Control.Monad (filterM, forM, forM_, when)
+import Control.Monad (filterM, forM, forM_, unless, when)
 import Control.Monad.State (modify)
 
 import Data.List (inits)
@@ -175,7 +175,10 @@ checkResultSlots systemDef = do
        writtenTypes = (splitSlots resources systemDef).slotTypes
    if length writtenTypes /= length slots
       then errSem (SEResultSlotCount location systemDef.name (length slots) (length writtenTypes))
-      else forM_ (zip slots writtenTypes) (checkSlot location systemDef.name)
+      else do
+         forM_ (zip slots writtenTypes) (checkSlot location systemDef.name)
+         unless (null systemDef.entities) $
+            forM_ (zip slots writtenTypes) (checkRemoval location systemDef.name)
 
 checkSlot :: Location -> SystemName -> (ResultSlot, Type) -> SemAnalyzer ()
 checkSlot location name (slot, slotType) = case slot of
@@ -187,6 +190,14 @@ checkSlot location name (slot, slotType) = case slot of
    ResourceSlot _ resource ->
       when (slotType /= resource && optionalResource slotType /= Just resource) $
          errSem (SEInvalidResourceSlot location name resource slotType)
+
+-- | A system with a query group never removes a resource: the removal waits
+--   until the system ends, so the entities after @None@ would still use it.
+checkRemoval :: Location -> SystemName -> (ResultSlot, Type) -> SemAnalyzer ()
+checkRemoval location name (slot, slotType) = case slot of
+   ResourceSlot _ resource | optionalResource slotType == Just resource ->
+      errSem (SERemovalWithGroup location name resource)
+   _ -> pure ()
 
 -- | A @Permanent resource always exists, so no slot of it is optional.
 checkPermanentOptions :: S.Set QualifiedIdent -> SystemDef -> SemAnalyzer ()

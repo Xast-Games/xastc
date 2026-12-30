@@ -1,7 +1,9 @@
 module Std.Function exports *
 
+@Inline
 fn id (a) -> a;
 fn id x = x;
 
+@Inline
 fn const (a, b) -> a;
 fn const x _ = x;

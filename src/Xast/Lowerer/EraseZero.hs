@@ -155,6 +155,7 @@ eraseFunctionHeader context function =
           , params = keptParams
           , retTy  = newReturnType
           , body   = function.body
+          , inlined = function.inlined
           }
        env = (newErasureEnv context) { erasedVars = droppedNames }
    in (newFunction, env)
@@ -192,6 +193,7 @@ eraseFunction context function =
       , params = headerFunction.params
       , retTy  = headerFunction.retTy
       , body   = KirBlock { instructs = bodyInstructs, term = bodyTerm }
+      , inlined = function.inlined
       }
 
 -- | A function with an erased return type returns nothing.

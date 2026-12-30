@@ -7,6 +7,7 @@
 module Xast.Codegen.C.Pass where
 
 import qualified Data.Map as M
+import qualified Data.Set as S
 import qualified Data.Text as T
 import qualified Xast.Utils.List as L
 
@@ -27,7 +28,7 @@ import Xast.Codegen.C.Intrinsics (IntrinsicBody, IntrinsicSite (..), intrinsicBo
 import Xast.Codegen.C.Monad (CCodegen, runCodegen, CCodegenEnv (..))
 import Xast.Codegen.C.Types
 import Xast.Config (PipelineRun (..))
-import Xast.Lowerer.InPlace (allInstructs)
+import Xast.Lowerer.InPlace (allInstructs, usedValues)
 import Xast.Lowerer.Types
 import Xast.Utils.Generic (todo__, unreachableWith, (|>))
 
@@ -125,7 +126,7 @@ codegenRegistration kira app = do
          map (defineEcsId "ECS_COMPONENT_DEFINE") components
             ++ map (defineEcsId "ECS_TAG_DEFINE") tags
             ++ map (markSingleton tags) env.singletons
-            ++ map registerSystem scheduled
+            ++ map (registerSystem (functionBodies kira)) scheduled
        register = CFunction
          { linkage = CExternal
          , ty      = CVoid
@@ -181,9 +182,10 @@ scheduledNamed systems (name, everyFrame) =
    in fmap (\system -> ScheduledSystem { system = system, everyFrame = everyFrame }) found
 
 -- | Registers a system, in the phase of every frame if it runs every frame,
---   with one term per binding, and keeps its id in @ecs_id(Main_Move)@.
-registerSystem :: ScheduledSystem -> CStmt
-registerSystem scheduled =
+--   with one term per binding and its 'stagedTerms', and keeps its id in
+--   @ecs_id(Main_Move)@.
+registerSystem :: M.Map KirName [KirInstruct] -> ScheduledSystem -> CStmt
+registerSystem bodies scheduled =
    let system = scheduled.system
        systemName = cFunctionName system.name
        everyFrame = callNamed "ecs_ids" [callNamed "ecs_dependson" [CVar "EcsOnUpdate"]]
@@ -193,8 +195,9 @@ registerSystem scheduled =
          , initializers = ("name", CStringLit systemName) : phase
          }
        entity = callNamed "ecs_entity_init" [worldVar, CUnary AddrOf entityDescription]
-       terms = L.forEach system.bindings $ \binding ->
+       bindingTerms = L.forEach system.bindings $ \binding ->
          CCompound { compoundType = Nothing, initializers = [("id", termId binding)] }
+       terms = bindingTerms ++ stagedTerms bodies system
        termInitializers = [ ("query.terms", CInitList terms) | not (null terms) ]
        systemDescription = CCompound
          { compoundType = Just (CStruct "ecs_system_desc_t")
@@ -202,6 +205,65 @@ registerSystem scheduled =
          }
        registered = callNamed "ecs_system_init" [worldVar, CUnary AddrOf systemDescription]
    in CExprStmt (CAssign (ecsComponentId system.name) registered)
+
+-- | Terms without a source, so Flecs applies the commands of a system before the
+--   next one that uses what they change. Uses come first, or a system would wait for itself.
+stagedTerms :: M.Map KirName [KirInstruct] -> KirSystem -> [CExpr]
+stagedTerms bodies system =
+   let own = allInstructs system.body.instructs
+       called = system.body.instructs
+         |> calledFunctions bodies
+         |> S.toList
+         |> concatMap (\name -> allInstructs (M.findWithDefault [] name bodies))
+       spawned = (own ++ called)
+         |> concatMap spawnComponents
+         |> map (\given -> (given.component, isUnitType given.ty))
+       written = L.dedup (L.forMaybe own singletonChange ++ spawned)
+       used = system.bindings
+         |> filter (not . isEntityBinding)
+         |> map (\binding -> (binding.component, isUnitType binding.bindType))
+         |> L.dedup
+   in map (stagedTerm "EcsIn") used ++ map (stagedTerm "EcsOut") written
+
+-- | E.g. @{ .id = ecs_id(Main_Gravity), .src.id = EcsIsEntity, .inout = EcsOut }@.
+stagedTerm :: Text -> (KirName, Bool) -> CExpr
+stagedTerm access (component, withoutData) =
+   let componentId = if withoutData then CVar component.text else ecsComponentId component
+   in CCompound
+      { compoundType = Nothing
+      , initializers = [("id", componentId), ("src.id", CVar "EcsIsEntity"), ("inout", CVar access)]
+      }
+
+-- | The body of every function, to follow the calls of a system.
+functionBodies :: [Kira] -> M.Map KirName [KirInstruct]
+functionBodies kira = kira
+   |> concatMap (.functions)
+   |> map (\function -> (function.name, function.body.instructs))
+   |> M.fromList
+
+-- | The functions a body calls or names, directly or through other functions.
+calledFunctions :: M.Map KirName [KirInstruct] -> [KirInstruct] -> S.Set KirName
+calledFunctions bodies instructs = visitFunctions bodies S.empty (namedFunctions bodies instructs)
+
+visitFunctions :: M.Map KirName [KirInstruct] -> S.Set KirName -> [KirName] -> S.Set KirName
+visitFunctions bodies visited = \case
+   [] -> visited
+   name : rest
+      | name `S.member` visited -> visitFunctions bodies visited rest
+      | otherwise ->
+         let body = M.findWithDefault [] name bodies
+         in visitFunctions bodies (S.insert name visited) (namedFunctions bodies body ++ rest)
+
+-- | The functions of a body's calls and values, e.g. @step@ of @loop step s@.
+namedFunctions :: M.Map KirName [KirInstruct] -> [KirInstruct] -> [KirName]
+namedFunctions bodies instructs =
+   let values = L.forMaybe (concatMap usedValues (allInstructs instructs)) variableName
+   in filter (`M.member` bodies) (callees instructs ++ values)
+
+variableName :: KirValue -> Maybe KirName
+variableName = \case
+   KirVar name -> Just name
+   _           -> Nothing
 
 -- #### The generated main ####
 
@@ -521,7 +583,7 @@ callees = concatMap $ \case
 
 codegenFn :: KirFunction -> CCodegen CFunction
 codegenFn func = do
-   let linkage = CExternal
+   let linkage = if func.inlined then CStaticAlwaysInline else CStatic
    let ty = typeToCType func.retTy
    let name = cFunctionName func.name
    let args = [CFuncArg { ty = typeToCType param.ty, name = paramName } | param <- func.params, let KirName paramName = param.name]
@@ -538,7 +600,7 @@ cFunctionName functionName = T.replace "'" "_prime" functionName.text
 
 codegenSystem :: KirSystem -> CCodegen CFunction
 codegenSystem system = do
-   let linkage = CExternal
+   let linkage = CStatic
    let ty = CVoid
    let KirName name = system.name
    let args = [CFuncArg

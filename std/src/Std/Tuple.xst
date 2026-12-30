@@ -1,10 +1,13 @@
 module Std.Tuple exports *
 
+@Inline
 fn fst (*(a, b)) -> a;
 fn fst (first, _) = first;
 
+@Inline
 fn snd (*(a, b)) -> b;
 fn snd (_, second) = second;
 
+@Inline
 fn swap (*(a, b)) -> (b, a);
 fn swap (first, second) = (second, first);

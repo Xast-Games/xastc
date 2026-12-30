@@ -75,6 +75,7 @@ functionOf functionName params returnType instructions terminator = KirFunction
    , params = params
    , retTy  = returnType
    , body   = KirBlock { instructs = instructions, term = terminator }
+   , inlined = False
    }
 
 programOf :: [KirFunction] -> [KirSystem] -> Kira

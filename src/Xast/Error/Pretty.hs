@@ -574,6 +574,12 @@ instance ToDiagnostic SystemError where
          "A @Permanent resource always exists: it is never removed or created"
          (Just ("Write `" <> typename resourceType <> "` for this slot"))
 
+   toDiagnostic (SERemovalWithGroup loc name resourceType) =
+      modifierReport loc
+         ("System " <> show (blue (show name)) <> " removes `" <> typename resourceType <> "`, but it runs over entities")
+         "The entities after `None` would still use the removed resource"
+         (Just ("Create a resource without data as a mark, and remove `" <> typename resourceType <> "` in a system without a query"))
+
 instance ToDiagnostic DefinitionError where
    toDiagnostic :: DefinitionError -> Diagnostic Message
    toDiagnostic (SEIntrinsicTypeOutsideStd loc kind) =

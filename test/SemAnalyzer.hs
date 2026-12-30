@@ -1148,6 +1148,16 @@ systemSignatureTests = TestList
       , "system Setup -> Option Out;"
       ]
 
+   , named "a system with a group does not remove a resource" $ assertRejected isRemovalWithGroup $ inModuleWithOption $ ecsTypes ++
+      [ "system Spend #(Pos) with *Gravity -> (Pos, Option Gravity);"
+      , "system Spend pos with gravity = (pos, None);"
+      ]
+
+   , named "a system with a group creates an optional resource" $ assertAnalyzes $ inModuleWithOption $ ecsTypes ++
+      [ "system Spend #(Pos) -> (Pos, Option Gravity);"
+      , "system Spend pos = (pos, Some (Gravity 1));"
+      ]
+
    , named "a system prints through the console of another module" $ assertAnalyzes
       [ consoleModule
       , moduleSource
@@ -1534,6 +1544,9 @@ isInvalidResourceSlot = \case { SESystemError (SEInvalidResourceSlot {}) -> True
 
 isOptionalPermanent :: SemError -> Bool
 isOptionalPermanent = \case { SESystemError (SEOptionalPermanent {}) -> True; _ -> False }
+
+isRemovalWithGroup :: SemError -> Bool
+isRemovalWithGroup = \case { SESystemError (SERemovalWithGroup {}) -> True; _ -> False }
 
 isNotInGroup, isWrittenTwice, isWrittenMarker :: SemError -> Bool
 isNotInGroup = \case { SESystemError (SEInvalidGroupSlot _ _ _ (NotInGroup _)) -> True; _ -> False }

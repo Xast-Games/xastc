@@ -6,11 +6,13 @@ use Std.Error { error }
 @Copyable 
 type Result a e = Ok a | Err e;
 
+@Inline
 fn isOk (Result a e) -> Bool;
 fn isOk result = match result with
     Ok _ -> True,
     _    -> False;
 
+@Inline
 fn isErr (Result a e) -> Bool;
 fn isErr result = match result with
     Ok _ -> False,
@@ -26,16 +28,19 @@ fn unwrapErr result = match result with
     Err e -> e,
     _     -> error "trying to unwrap error on `Ok`";
 
+@Inline
 fn unwrapOr (a, Result a e) -> a;
 fn unwrapOr b result = match result with 
     Ok a -> a,
     _    -> b;
 
+@Inline
 fn map (fn(a) -> b, Result a e) -> Result b e;
 fn map f result = match result with
     Ok a  -> Ok (f a),
     Err e -> Err e;
 
+@Inline
 fn andThen (fn(a) -> Result b e, Result a e) -> Result b e;
 fn andThen f result = match result with
     Ok a  -> f a,
@@ -54,6 +59,7 @@ fn unwrapOrElse fromError result = match result with
     Ok a  -> a,
     Err e -> fromError e;
 
+@Inline
 fn mapErr (fn(e) -> f, Result a e) -> Result a f;
 fn mapErr f result = match result with
     Ok a  -> Ok a,

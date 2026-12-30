@@ -22,6 +22,7 @@ tests = TestList
    , TestLabel "Creation" creationTests
    , TestLabel "Panics" panicTests
    , TestLabel "New entities" spawnTests
+   , TestLabel "Linkage" linkageTests
    , TestLabel "an integer is printed as is" $ TestCase $
       assertPrints (CIntLit 42) "42"
 
@@ -137,7 +138,11 @@ registrationTests = TestList
       assertRegistrationHas "ecs_add_id(world, T_Console, EcsSingleton);"
 
    , TestLabel "the terms of a system follow its bindings" $ TestCase $
-      assertRegistrationHas ".query.terms = { { .id = ecs_id(T_Pos) }, { .id = T_Enemy }, { .id = T_Console }, { .id = ecs_id(T_Gravity) } }"
+      assertRegistrationHas ".query.terms = { { .id = ecs_id(T_Pos) }, { .id = T_Enemy }, { .id = T_Console }, { .id = ecs_id(T_Gravity) },"
+
+   , TestLabel "a system tells Flecs the resources it uses" $ TestCase $ do
+      assertRegistrationHas "{ .id = T_Console, .src.id = EcsIsEntity, .inout = EcsIn }"
+      assertRegistrationHas "{ .id = ecs_id(T_Gravity), .src.id = EcsIsEntity, .inout = EcsIn } }"
 
    , TestLabel "a system runs every frame" $ TestCase $
       assertRegistrationHas ".name = \"T_Fall\", .add = ecs_ids(ecs_dependson(EcsOnUpdate))"
@@ -174,9 +179,26 @@ creationTests = TestList
       assertHas source "ecs_add_id(world, ecs_id(T_Gravity), EcsSingleton);"
       assertHas source "ECS_TAG_DEFINE(world, T_Quit);"
 
-   , TestLabel "a system that only creates has no query" $ TestCase $ do
+   , TestLabel "a system that only creates queries nothing" $ TestCase $ do
       source <- generatedFile "xast_register.h" creatingDeclarations
-      assertBool "query terms" (not (".query.terms" `T.isInfixOf` source))
+      let flat = T.unwords (T.words source)
+      assertEqual "terms without a source" (T.count "{ .id =" flat) (T.count ".src.id = EcsIsEntity" flat)
+
+   , TestLabel "a system tells Flecs what it creates" $ TestCase $ do
+      source <- generatedFile "xast_register.h" creatingDeclarations
+      let flat = T.unwords (T.words source)
+      assertHas flat "{ .id = ecs_id(T_Gravity), .src.id = EcsIsEntity, .inout = EcsOut }"
+      assertHas flat "{ .id = T_Quit, .src.id = EcsIsEntity, .inout = EcsOut }"
+
+   , TestLabel "a system tells Flecs what it removes, after what it uses" $ TestCase $ do
+      source <- generatedFileOf "xast_register.h" (Analyzer.inModuleWithOption optionalDeclarations)
+      let flat = T.unwords (T.words source)
+      assertHas flat (T.unwords
+         [ "{ .id = ecs_id(T_Gravity), .src.id = EcsIsEntity, .inout = EcsIn },"
+         , "{ .id = T_Paused, .src.id = EcsIsEntity, .inout = EcsIn },"
+         , "{ .id = ecs_id(T_Gravity), .src.id = EcsIsEntity, .inout = EcsOut },"
+         , "{ .id = T_Paused, .src.id = EcsIsEntity, .inout = EcsOut } }"
+         ])
 
    , TestLabel "None of a `*` slot removes the resource, Some writes it" $ TestCase $ do
       source <- generatedFileOf "src/T.h" (Analyzer.inModuleWithOption optionalDeclarations)
@@ -242,6 +264,39 @@ spawnTests = TestList
       source <- spawningSource "src/T.h"
       assertHas source "ecs_world_t* T_spawnAt(int32_t "
       assertHas source ", ecs_world_t* "
+
+   , TestLabel "a system tells Flecs what it spawns, also in a function it calls" $ TestCase $ do
+      source <- generatedFileOf "xast_register.h" $ Analyzer.inModuleWithEcs $ Analyzer.ecsTypes ++
+         [ "fn spawnVel (Int, *Commands) -> *Commands;"
+         , "fn spawnVel dx commands = let (after, _) = spawn (Vel dx) commands in after;"
+         , "system Make with *Commands -> Commands;"
+         , "system Make with commands = spawnVel 1 commands;"
+         ]
+      assertHas (T.unwords (T.words source)) "{ .id = ecs_id(T_Vel), .src.id = EcsIsEntity, .inout = EcsOut }"
+   ]
+
+linkageTests :: Test
+linkageTests = TestList
+   [ TestLabel "a function and a system are seen only in their translation unit" $ TestCase $ do
+      source <- sourceOf linkageDeclarations
+      assertHas source "static int32_t T_double(int32_t "
+      assertHas source "static void T_Move(ecs_iter_t* it)"
+
+   , TestLabel "an @Inline function is inlined at every call" $ TestCase $ do
+      source <- sourceOf linkageDeclarations
+      assertHas source "static inline __attribute__((always_inline)) int32_t T_next(int32_t "
+   ]
+
+linkageDeclarations :: [Text]
+linkageDeclarations =
+   [ "@Pod type Pos = Pos { x : Int };"
+   , "fn double (Int) -> Int;"
+   , "fn double x = x + x;"
+   , "@Inline"
+   , "fn next (Int) -> Int;"
+   , "fn next x = x + 1;"
+   , "system Move #(Pos) -> Pos;"
+   , "system Move pos = Pos { x = next (double pos.x) };"
    ]
 
 -- | A file generated for a function and a system that create entities.
