@@ -1,6 +1,6 @@
 # Uniqueness: ECS resources and systems
 
-How resources such as the console, and systems, fit the ownership model. Section numbers such as 2.3 refer to [uniqueness.md](uniqueness.md); numbers such as P7 refer to the problems in [uniqueness-questions.md](uniqueness-questions.md) (P1-P15, P17), [uniqueness-ecs.md](uniqueness-ecs.md) (P16) and [uniqueness-std.md](uniqueness-std.md) (P18, P19).
+How resources such as the console, and systems, fit the ownership model. Section numbers such as 2.3 refer to [uniqueness.md](uniqueness.md); numbers such as P7 refer to the problems in [uniqueness-questions.md](uniqueness-questions.md) (P1-P15, P17), [uniqueness-ecs.md](uniqueness-ecs.md) (P16) and [uniqueness-std.md](uniqueness-std.md) (P18-P20).
 
 ## P16. ECS resources and the old effect list
 
@@ -12,7 +12,7 @@ How resources such as the console, and systems, fit the ownership model. Section
 @Resource extern type Commands;
 @Resource @Permanent type Console = Console;           -- exported without its constructor
 @Resource type Gravity = Gravity Float;
-fn spawn   (*Commands, a) -> (*Commands, Entity);         -- app.md, section 6
+fn spawn   (a, *Commands) -> (*Commands, Entity);         -- app.md, section 6
 
 system Move #(Pos, Vel), #(Camera) with *Console, Gravity -> (
     Pos,          -- group 1: Pos is written, Vel is read

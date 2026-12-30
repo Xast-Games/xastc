@@ -11,4 +11,4 @@ extern type Entity;
 
 --| Creates an entity with a component, or with each component of a tuple.
 @Intrinsic
-extern fn spawn (*Commands, a) -> (*Commands, Entity);
+extern fn spawn (a, *Commands) -> (*Commands, Entity);

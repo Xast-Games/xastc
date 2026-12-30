@@ -16,7 +16,7 @@ type LoopResult s r
     | Continue s;
 
 --| Runs `step` from `state` until it gives `Return`.
-fn loop (s, fn(s) -> LoopResult s r) -> r;
-fn loop state step = match step state with
-    Continue next -> loop next step,
+fn loop (fn(s) -> LoopResult s r, s) -> r;
+fn loop step state = match step state with
+    Continue next -> loop step next,
     Return result -> result;

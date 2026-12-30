@@ -118,7 +118,7 @@ xastc flecs                  compile Flecs next to its flecs.c, for debug and re
     - [ ] A shim header for what C cannot link to by name: macros and constants (`KEY_SPACE`, `RAYWHITE`)
     - [ ] `Char`, `String`, list and tuple literals
     - [x] `error` with a literal message: print it with the location, then abort (`docs/semantics.md`, 2)
-    - [ ] Messages: `{expr}` in a literal, `Message` on the stack, `print`, `@TrackCaller` (`docs/semantics.md`, 2.1)
+    - [ ] Messages: `$"..."` with `{expr}`, writer functions, `Message` on the stack, `print`, `@TrackCaller` (`docs/semantics.md`, 2.1)
     - [x] Debug and release builds (`--release`); a debug build stops at an unreachable arm of a `match` with its file, line and column (`docs/app.md`, 8)
     - [ ] Integer overflow: abort in debug, wrap in release; `wrapping*`, `saturating*`, `checked*` in `Std.Num`; division by zero always aborts (`docs/semantics.md`, 3)
     - [x] A system loops over every entity of a table (`docs/app.md`, 4)
@@ -129,7 +129,7 @@ xastc flecs                  compile Flecs next to its flecs.c, for debug and re
     - [x] Running a world: the generated `main` and the pipelines of `[app]`, run in sequence (`docs/app.md`, 8)
     - [x] `@Tag` and `@Resource` as Flecs tags and singletons, with their errors (`docs/app.md`, 3)
     - [x] `@Permanent` zero-sized resources such as `Console`: no term and nothing in Flecs (`docs/app.md`, 3)
-    - [x] `spawn (*Commands, a) -> (*Commands, Entity)` of `Std.Ecs`: an entity with a component or a tuple of them, through the stage of the system (`docs/app.md`, 6)
+    - [x] `spawn (a, *Commands) -> (*Commands, Entity)` of `Std.Ecs`: an entity with a component or a tuple of them, through the stage of the system (`docs/app.md`, 6)
     - [ ] `despawn`, adding and removing components, and an error for a resource given to `spawn`
     - [ ] Flecs terms for `?T`, `!T` and `$T`
     - [ ] Boxing of recursive types

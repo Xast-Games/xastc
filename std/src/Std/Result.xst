@@ -26,8 +26,8 @@ fn unwrapErr result = match result with
     Err e -> e,
     _     -> error "trying to unwrap error on `Ok`";
 
-fn unwrapOr (Result a e, a) -> a;
-fn unwrapOr result b = match result with 
+fn unwrapOr (a, Result a e) -> a;
+fn unwrapOr b result = match result with 
     Ok a -> a,
     _    -> b;
 

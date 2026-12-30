@@ -9,4 +9,4 @@ type Console = Console;
 
 --| Prints a number and a new line.
 @Intrinsic
-extern fn printInt (*Console, Int) -> *Console;
+extern fn printInt (Int, *Console) -> *Console;

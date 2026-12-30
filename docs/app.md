@@ -148,7 +148,7 @@ The result writes its slots: one write goes straight to its binding; otherwise t
 
 `print` functions take `*Console` and hand it back, so they never run in parallel and keep their order. `Console` is a `@Permanent` resource (section 3): it orders the effects, and the text goes to the buffer of `stdout`. The generated `main` makes that buffer large (`setvbuf`) and flushes it once at the end of each frame, so a frame waits for the terminal at most once. A thread of the host that writes the buffer out would remove that wait too, without a change in Xast.
 
-The first function is `printInt (*Console, Int) -> *Console`, an intrinsic of `Std.Console`: the console has no bytes, so only the number is passed. [implemented] `print` with a `String` needs string literals; the large buffer and the flush per frame come with the generated `main`.
+The first function is `printInt (Int, *Console) -> *Console`, an intrinsic of `Std.Console`: the console has no bytes, so only the number is passed. [implemented] `print` with a `String` needs string literals; the large buffer and the flush per frame come with the generated `main`.
 
 ## 6. Spawning entities
 
@@ -157,12 +157,12 @@ The first function is `printInt (*Console, Int) -> *Console`, an intrinsic of `S
 ```
 system Populate with *Commands -> Commands;
 system Populate with commands =
-   let (first, _) = spawn commands (Pos 0, Vel 1),
-   let (second, _) = spawn first (Pos 100, Vel 5, Loud)
+   let (first, _) = spawn (Pos 0, Vel 1) commands,
+   let (second, _) = spawn (Pos 100, Vel 5, Loud) first
    in second;
 ```
 
-- `spawn (*Commands, a) -> (*Commands, Entity)` creates an entity with the component `a`, or with each component of a tuple `(a, b, c)`, and returns it. The lowerer turns it into one instruction over `ecs_new`, `ecs_set_id` for a component and `ecs_add_id` for a tag, so no type of a set of components is needed. A component that is only spawned is registered too. [implemented]
+- `spawn (a, *Commands) -> (*Commands, Entity)` creates an entity with the component `a`, or with each component of a tuple `(a, b, c)`, and returns it. The lowerer turns it into one instruction over `ecs_new`, `ecs_set_id` for a component and `ecs_add_id` for a tag, so no type of a set of components is needed. A component that is only spawned is registered too. [implemented]
 - **What `Commands` is.** Inside a Flecs system, `it->world` is a stage: `ecs_new` and `ecs_set_id` through it go to a queue, which Flecs applies at the next point of synchronization, and `ecs_new` returns the id of the entity at once. So `Commands` is a pointer to that stage, `@Resource extern type Commands`. In a system it has no term in the query and no binding; its value is `(*it).world`, and a function that takes `*Commands` gets the stage as a parameter. Nothing global holds it. [implemented]
 - **Every system has its own.** The stages of Flecs are per thread, so systems that spawn can run in parallel. `*Commands` therefore conflicts with nothing and orders no systems, unlike `*Console`; the `*` and the slot only order the commands inside one system. [decided]
 - **The order of the commands.** The commands of all systems take effect as if the systems ran one after another, in the order they are written (section 2). Today they do run in sequence, through one stage. When systems run in parallel, their queues will be merged in that order, not in the order of the threads, so the result does not depend on the schedule. [decided]
@@ -185,7 +185,7 @@ A system can remove only what it holds, so `None` of a created resource cannot r
 
 ```
 system Setup with *Console -> (Console, Counter);
-system Setup with console = (printInt console 0, Counter { n = 10, step = 5 });
+system Setup with console = (printInt 0 console, Counter { n = 10, step = 5 });
 ```
 
 - The created resources come last. A resource is never a component of a group, and one taken after `with` has its own slot, so the trailing resources that are not taken are the created ones.

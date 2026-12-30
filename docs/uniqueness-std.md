@@ -1,6 +1,6 @@
 # Uniqueness: conventions of the standard library
 
-Operators on collections, `|>`, unique and shared variants of a function, partial application. Section numbers such as 2.3 refer to [uniqueness.md](uniqueness.md); numbers such as P7 refer to the problems in [uniqueness-questions.md](uniqueness-questions.md) (P1-P15, P17), [uniqueness-ecs.md](uniqueness-ecs.md) (P16) and [uniqueness-std.md](uniqueness-std.md) (P18, P19).
+Operators on collections, `|>`, unique and shared variants of a function, partial application, the order of parameters. Section numbers such as 2.3 refer to [uniqueness.md](uniqueness.md); numbers such as P7 refer to the problems in [uniqueness-questions.md](uniqueness-questions.md) (P1-P15, P17), [uniqueness-ecs.md](uniqueness-ecs.md) (P16) and [uniqueness-std.md](uniqueness-std.md) (P18-P20).
 
 ## P18. Operators and `<>` on collections
 
@@ -54,3 +54,13 @@ The opposite hint (an argument at its last use given to `map`, where `map'` woul
 
 - **Partial application becomes a lambda**, in a desugaring pass, so the lowerer only sees full calls and lambdas: `f a` with `f : fn(A, B) -> C` becomes `.\y -> f a y`. A name in an argument position is captured directly: it is a read, a move or a clone by what happens to the lambda (P12), and the desugaring adds no name of its own. An argument that is an expression is evaluated once, when the lambda is created: `f (g a)` becomes `let x = g a in .\y -> f x y`. A `let` for a plain name would be a second name, and an error for a non-copyable value that is used again.
 - **A closure is an environment and a function.** A lambda that is only called, or given to a read parameter, has its environment on the stack, with no allocation. A kept lambda owns its environment, allocated through `Std.Alloc` and counted (`uniqueness.md`, 2.7). Later, a higher-order function can be specialized per lambda through monomorphization, so its calls become direct and can be inlined, as Rust does with closures. [later]
+
+## P20. The order of parameters
+
+**Problem.** `|>` passes its left side as the last argument: `x |> f a` is `f a x`. A function whose threaded value is not the last parameter cannot be used in a chain, as `printInt (*Console, Int) -> *Console` could not: `console |> printInt 3` would pass the console as the number.
+
+**Solution.**
+- **The value a call works on is the last parameter**, so that it can come from `|>`: `printInt (Int, *Console) -> *Console`, `unwrapOr (a, Option a) -> a`, `spawn (a, *Commands) -> (*Commands, Entity)`, `ptrOffset (USize, RawPtr) -> RawPtr`. Calls then chain, `console |> printInt 1 |> printInt 2`, or end a chain, `lookup key table |> unwrapOr 0`. [decided, Std follows it]
+- **A function given to it comes first.** `map (fn(a) -> b, Option a) -> Option b` and `loop (fn(s) -> LoopResult s r, s) -> r`, so `opt |> map f` and `initial |> loop step` work.
+- **A function that returns `()` keeps the natural order**, as nothing comes out of it to go on: `ptrWrite (RawPtr, USize, a) -> ()`, `ptrCopy` and `ptrMove`, whose two pointers keep the order of a copy in memory. So do operators, which are written between their operands (`a - b`).
+- Haskell (`Map.insert k v m`, `fromMaybe d m`) and Elm, which has the same `|>`, put the data structure last for the same reason.

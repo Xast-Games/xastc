@@ -12,13 +12,13 @@ type Countdown = Countdown { n : Int };
 @Pipeline(Setup)
 system Start with *Console -> (Console, Countdown);
 system Start with console =
-   (printInt console 3, Countdown 3);
+   (printInt 3 console, Countdown 3);
 
 --| Runs every frame, in the default pipeline: counts down by one.
 system Tick with *Console, *Countdown -> (Console, Countdown);
 system Tick with console countdown =
    let next = countdown { n = countdown.n - 1 }
-   in (printInt console next.n, next);
+   in (printInt next.n console, next);
 
 --| Runs after Tick, as it is written after it. At zero, removes the
 --| countdown and quits with the code 7.
@@ -33,10 +33,10 @@ system Stop with countdown =
 @Pipeline(Shutdown)
 system Left with *Console, Countdown -> Console;
 system Left with console countdown =
-   printInt console countdown.n;
+   printInt countdown.n console;
 
 --| Runs once, after the last frame.
 @Pipeline(Shutdown)
 system Bye with *Console -> Console;
 system Bye with console =
-   printInt console 100;
+   printInt 100 console;

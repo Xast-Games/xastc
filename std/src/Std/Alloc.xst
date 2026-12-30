@@ -17,19 +17,19 @@ extern fn isNullPtr (RawPtr) -> Bool;
 extern fn alloc (USize) -> RawPtr;
 
 -- @Intrinsic
-extern fn realloc (RawPtr, USize) -> RawPtr;
+extern fn realloc (USize, RawPtr) -> RawPtr;
 
 -- @Intrinsic
 extern fn free (RawPtr) -> ();
 
 -- @Intrinsic
-extern fn ptrRead (RawPtr, USize) -> a;
+extern fn ptrRead (USize, RawPtr) -> a;
 
 -- @Intrinsic
 extern fn ptrWrite (RawPtr, USize, a) -> ();
 
 -- @Intrinsic
-extern fn ptrOffset (RawPtr, USize) -> RawPtr;
+extern fn ptrOffset (USize, RawPtr) -> RawPtr;
 
 -- @Intrinsic
 extern fn ptrCopy (RawPtr, RawPtr, USize) -> ();

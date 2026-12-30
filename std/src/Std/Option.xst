@@ -21,8 +21,8 @@ fn unwrap opt = match opt with
     Some a -> a,
     _      -> error "trying to unwrap on `None`";
 
-fn unwrapOr (Option a, a) -> a;
-fn unwrapOr opt b = match opt with 
+fn unwrapOr (a, Option a) -> a;
+fn unwrapOr b opt = match opt with 
     Some a -> a,
     _      -> b;
 

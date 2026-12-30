@@ -1016,7 +1016,7 @@ systemSignatureTests :: Test
 systemSignatureTests = TestList
    [ named "the commands are taken after with" $ assertAnalyzes $ inModuleWithEcs $ ecsTypes ++
       [ "system Make with *Commands -> Commands;"
-      , "system Make with commands = let (after, _) = spawn commands (Pos 1, Vel 2) in after;"
+      , "system Make with commands = let (after, _) = spawn (Pos 1, Vel 2) commands in after;"
       ]
 
    , named "an extern type is a resource only when it is marked" $ assertRejected isUnmarkedResource $ inModule $ ecsTypes ++
@@ -1127,7 +1127,7 @@ systemSignatureTests = TestList
       , moduleSource
          [ "module B exports *", "use A *"
          , "system Print with *Console -> Console;"
-         , "system Print with console = printInt console 1;"
+         , "system Print with console = printInt 1 console;"
          ]
       ]
 
@@ -1150,7 +1150,7 @@ consoleModule = moduleSource
    , "@Permanent"
    , "type Console = Console;"
    , "@Intrinsic"
-   , "extern fn printInt (*Console, Int) -> *Console;"
+   , "extern fn printInt (Int, *Console) -> *Console;"
    ]
 
 -- Helpers -------------------------------------------------------------------
@@ -1370,7 +1370,7 @@ inModuleWithEcs declarations =
          , "@Pod"
          , "extern type Entity;"
          , "@Intrinsic"
-         , "extern fn spawn (*Commands, a) -> (*Commands, Entity);"
+         , "extern fn spawn (a, *Commands) -> (*Commands, Entity);"
          ]
        (header, prelude) = splitAt 1 preludeLines
        imports = ["use Std.Ecs { Commands, Entity, spawn }"]

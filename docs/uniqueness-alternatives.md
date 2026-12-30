@@ -1,6 +1,6 @@
 # Uniqueness: alternatives and related work
 
-Designs that were considered and not chosen, and how the model corresponds to Rust. Section numbers such as 2.3 refer to [uniqueness.md](uniqueness.md); numbers such as P7 refer to the problems in [uniqueness-questions.md](uniqueness-questions.md) (P1-P15, P17), [uniqueness-ecs.md](uniqueness-ecs.md) (P16) and [uniqueness-std.md](uniqueness-std.md) (P18, P19).
+Designs that were considered and not chosen, and how the model corresponds to Rust. Section numbers such as 2.3 refer to [uniqueness.md](uniqueness.md); numbers such as P7 refer to the problems in [uniqueness-questions.md](uniqueness-questions.md) (P1-P15, P17), [uniqueness-ecs.md](uniqueness-ecs.md) (P16) and [uniqueness-std.md](uniqueness-std.md) (P18-P20).
 
 | Alternative | Why it was not chosen |
 |---|---|

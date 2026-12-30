@@ -459,15 +459,15 @@ lowerCall resultType info name args = do
          let call = KirCall resultType callee args (Just resultName)
          return ([call], KirVar resultName)
 
--- | @spawn (commands, components)@ gives a new entity the component, or each
+-- | @spawn (components, commands)@ gives a new entity the component, or each
 --   element of a tuple of components. Its result is the commands and the entity.
 lowerSpawn
    :: Type              -- ^ the monomorphic result, @(Commands, Entity)@
-   -> LivenessAnalyzed  -- ^ of the callee, e.g. @fn(*Commands, (Pos, Vel)) -> (*Commands, Entity)@
-   -> [KirValue]        -- ^ the commands and the components
+   -> LivenessAnalyzed  -- ^ of the callee, e.g. @fn((Pos, Vel), *Commands) -> (*Commands, Entity)@
+   -> [KirValue]        -- ^ the components and the commands
    -> Lowerer ([KirInstruct], KirValue)
 lowerSpawn resultType info args = case (info.ty, args) of
-   (TyFn [_, given] _, [commands, value]) -> do
+   (TyFn [given, _] _, [value, commands]) -> do
       (readInstructs, components) <- spawnedComponents info.location given.ty value
       entity <- freshKirName
       result <- freshKirName
@@ -486,7 +486,7 @@ lowerSpawn resultType info args = case (info.ty, args) of
             , dst  = result
             }
       return (readInstructs ++ [spawn, pair], KirVar result)
-   _ -> unreachableWith "spawn without the commands and the components"
+   _ -> unreachableWith "spawn without the components and the commands"
 
 -- | @error "message"@ ends the program at the place of the call.
 lowerError

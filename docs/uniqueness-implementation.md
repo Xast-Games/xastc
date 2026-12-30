@@ -1,6 +1,6 @@
 # Uniqueness: what the compiler does
 
-The analysis pass and the plan for building it. Section numbers such as 2.3 refer to [uniqueness.md](uniqueness.md); numbers such as P7 refer to the problems in [uniqueness-questions.md](uniqueness-questions.md) (P1-P15, P17), [uniqueness-ecs.md](uniqueness-ecs.md) (P16) and [uniqueness-std.md](uniqueness-std.md) (P18, P19). For the current state see the checklist in [../README.md](../README.md).
+The analysis pass and the plan for building it. Section numbers such as 2.3 refer to [uniqueness.md](uniqueness.md); numbers such as P7 refer to the problems in [uniqueness-questions.md](uniqueness-questions.md) (P1-P15, P17), [uniqueness-ecs.md](uniqueness-ecs.md) (P16) and [uniqueness-std.md](uniqueness-std.md) (P18-P20). For the current state see the checklist in [../README.md](../README.md).
 
 For each function body, after type checking and desugaring, a new pass:
 

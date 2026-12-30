@@ -586,7 +586,7 @@ lowerEcsSystem declarations name = do
 spawningSystem :: [Text]
 spawningSystem =
    [ "system Make with *Commands -> Commands;"
-   , "system Make with commands = let (after, _) = spawn commands (Pos 1, Vel 2, Enemy) in after;"
+   , "system Make with commands = let (after, _) = spawn (Pos 1, Vel 2, Enemy) commands in after;"
    ]
 
 isStage :: KirValue -> Bool

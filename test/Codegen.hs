@@ -240,16 +240,17 @@ spawnTests = TestList
 
    , TestLabel "a function takes the commands as the stage" $ TestCase $ do
       source <- spawningSource "src/T.h"
-      assertHas source "ecs_world_t* T_spawnAt(ecs_world_t* "
+      assertHas source "ecs_world_t* T_spawnAt(int32_t "
+      assertHas source ", ecs_world_t* "
    ]
 
 -- | A file generated for a function and a system that create entities.
 spawningSource :: FilePath -> IO Text
 spawningSource path = generatedFileOf path $ Analyzer.inModuleWithEcs $ Analyzer.ecsTypes ++
-   [ "fn spawnAt (*Commands, Int) -> *Commands;"
-   , "fn spawnAt commands x = let (after, _) = spawn commands (Pos x) in after;"
+   [ "fn spawnAt (Int, *Commands) -> *Commands;"
+   , "fn spawnAt x commands = let (after, _) = spawn (Pos x) commands in after;"
    , "system Make with *Commands -> Commands;"
-   , "system Make with commands = let (after, _) = spawn commands (Pos 2, Vel 3, Enemy) in spawnAt after 1;"
+   , "system Make with commands = let (after, _) = spawn (Pos 2, Vel 3, Enemy) commands in spawnAt 1 after;"
    ]
 
 panicTests :: Test
@@ -341,9 +342,9 @@ printingDeclarations =
    , "@Pod"
    , "type Counter = Counter { n : Int };"
    , "@Intrinsic"
-   , "extern fn printInt (*Console, Int) -> *Console;"
+   , "extern fn printInt (Int, *Console) -> *Console;"
    , "system Print with *Console, Counter -> Console;"
-   , "system Print with console counter = printInt console counter.n;"
+   , "system Print with console counter = printInt counter.n console;"
    ]
 
 assertHas :: Text -> Text -> Assertion

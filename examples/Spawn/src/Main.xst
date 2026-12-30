@@ -17,9 +17,9 @@ type Loud = Loud;
 @Pipeline(Setup)
 system Populate with *Commands -> Commands;
 system Populate with commands =
-   let (first, _) = spawn commands (Pos 0, Vel 1),
-   let (second, _) = spawn first (Pos 10, Vel 2),
-   let (third, _) = spawn second (Pos 100, Vel 5, Loud)
+   let (first, _) = spawn (Pos 0, Vel 1) commands,
+   let (second, _) = spawn (Pos 10, Vel 2) first,
+   let (third, _) = spawn (Pos 100, Vel 5, Loud) second
    in third;
 
 --| Moves every entity by its velocity.
@@ -28,8 +28,8 @@ system Move pos vel = pos { x = pos.x + vel.dx };
 
 --| Prints where every entity is.
 system Show #(Pos) with *Console -> ((), Console);
-system Show pos with console = ((), printInt console pos.x);
+system Show pos with console = ((), printInt pos.x console);
 
 --| Prints the marked entities once more.
 system Shout #(Pos, Loud) with *Console -> ((), Console);
-system Shout pos loud with console = ((), printInt console (0 - pos.x));
+system Shout pos loud with console = ((), printInt (0 - pos.x) console);

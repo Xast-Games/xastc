@@ -8,7 +8,7 @@ fn ok result = match result with
     Ok a -> Some a,
     _    -> None;
 
-fn okOr (Option a, e) -> Result a e;
-fn okOr result e = match result with
+fn okOr (e, Option a) -> Result a e;
+fn okOr e result = match result with
     Some a -> Ok a,
     _      -> Err e;

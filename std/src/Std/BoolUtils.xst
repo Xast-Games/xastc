@@ -4,10 +4,10 @@ use Std.Bool *
 use Std.Option { Option, Some, None }
 use Std.Result { Result, Ok, Err }
 
-fn thenSome (Bool, a) -> Option a;
-fn thenSome val a = 
+fn thenSome (a, Bool) -> Option a;
+fn thenSome a val = 
     if val then Some a else None;
 
-fn okOr (Bool, e) -> Result () e;
-fn okOr val e = 
+fn okOr (e, Bool) -> Result () e;
+fn okOr e val = 
     if val then Ok () else Err e;
