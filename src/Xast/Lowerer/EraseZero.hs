@@ -245,6 +245,7 @@ eraseInstruct env instruct = case instruct of
    KirSetResource {}    -> (env, [eraseSetResource env instruct])
    KirRemoveResource {} -> (env, [eraseRemoveResource env instruct])
    KirSpawn {}          -> (env, [eraseSpawn env instruct])
+   KirDespawn {}        -> (env, [instruct])
    KirPanic {}          -> erasePanic env instruct
    KirField {}          -> eraseField env instruct
    KirMatch {}          -> eraseMatch env instruct
@@ -441,6 +442,7 @@ isErasedValue env = \case
    KirBindingRef bindingId -> bindingId `S.member` env.erasedBindings
    KirUnit                 -> True
    KirStage                -> False
+   KirEntity               -> False
 
 isZeroSized :: S.Set KirName -> Type -> Bool
 isZeroSized zstNames = \case

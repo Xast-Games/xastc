@@ -49,9 +49,19 @@ checkSystemDef :: S.Set QualifiedIdent -> SystemDef -> SemAnalyzer ()
 checkSystemDef permanents systemDef = do
    forM_ systemDef.entities $ \group ->
       forM_ group.types checkComponent
+
+   forM_ systemDef.entities checkNotOnlyEntity
+
    forM_ systemDef.resources checkResource
    checkResultSlots systemDef
    checkPermanentOptions permanents systemDef
+
+-- | A group has a component besides @Entity@, which is not a term.
+checkNotOnlyEntity :: QueriedEntity -> SemAnalyzer ()
+checkNotOnlyEntity group = case group.types of
+   first : _ | all (isEntityType . (.node)) group.types ->
+      errSem (SEOnlyEntityInGroup first.location)
+   _ -> pure ()
 
 -- | A component is not a resource, and a type without data is queried only as a tag.
 checkComponent :: Located Type -> SemAnalyzer ()
@@ -232,6 +242,7 @@ writtenTypeProblem
    -> Type
    -> SemAnalyzer (Maybe GroupSlotProblem)
 writtenTypeProblem queried earlier writtenType
+   | isEntityType writtenType      = pure (Just WrittenEntity)
    | writtenType `notElem` queried = pure (Just (NotInGroup writtenType))
    | writtenType `elem` earlier    = pure (Just (WrittenTwice writtenType))
    | otherwise                     = do
@@ -241,6 +252,12 @@ writtenTypeProblem queried earlier writtenType
          _                                          -> Nothing
 
 -- #### Types in the ECS ####
+
+-- | @Std.Ecs.Entity@, and no other type of that name.
+isEntityType :: Type -> Bool
+isEntityType = \case
+   TyCon qualified -> qualified == entityTypeQualified
+   _               -> False
 
 data TypeDescription = TypeDescription
    { role    :: EcsRole

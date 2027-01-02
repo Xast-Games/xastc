@@ -22,6 +22,7 @@ tests = TestList
    , TestLabel "Creation" creationTests
    , TestLabel "Panics" panicTests
    , TestLabel "New entities" spawnTests
+   , TestLabel "Deleted entities" despawnTests
    , TestLabel "Linkage" linkageTests
    , TestLabel "a type that nothing decides becomes ()" $ TestCase $ do
       source <- generatedFileOf "src/T.h" $ Analyzer.inModuleWithOption
@@ -282,6 +283,41 @@ spawnTests = TestList
          , "system Make with commands = spawnVel 1 commands;"
          ]
       assertHas (T.unwords (T.words source)) "{ .id = ecs_id(T_Vel), .src.id = EcsIsEntity, .inout = EcsOut }"
+
+   , TestLabel "the entity of the loop is read from the table, with no term" $ TestCase $ do
+      let sources = Analyzer.inModuleWithEcs $ Analyzer.ecsTypes ++
+            [ "@Pod type Owner = Owner { of : Entity };"
+            , "system Claim #(Entity, Owner) -> Owner;"
+            , "system Claim entity owner = Owner { of = entity };"
+            ]
+      source <- generatedFileOf "src/T.h" sources
+      registration <- generatedFileOf "xast_register.h" sources
+      assertHas source "(*it).entities[i]"
+      assertHas (T.unwords (T.words registration)) ".query.terms = { { .id = ecs_id(T_Owner) } }"
+   ]
+
+despawnTests :: Test
+despawnTests = TestList
+   [ TestLabel "an entity is deleted through the stage" $ TestCase $ do
+      source <- despawningSource "src/T.h"
+      assertHas source "ecs_delete("
+
+   , TestLabel "a system that despawns, also in a function it calls, lets Flecs merge before the next one" $ TestCase $ do
+      source <- despawningSource "xast_register.h"
+      assertHas (T.unwords (T.words source)) "{ .id = EcsWildcard, .src.id = EcsIsEntity, .inout = EcsOut }"
+
+   , TestLabel "a system that only spawns changes no other component" $ TestCase $ do
+      source <- spawningSource "xast_register.h"
+      assertBool "a wildcard term without despawn" (not ("EcsWildcard" `T.isInfixOf` source))
+   ]
+
+-- | A file generated for a system that deletes its entities through a function.
+despawningSource :: FilePath -> IO Text
+despawningSource path = generatedFileOf path $ Analyzer.inModuleWithEcs $ Analyzer.ecsTypes ++
+   [ "fn kill (Entity, *Commands) -> *Commands;"
+   , "fn kill entity commands = despawn entity commands;"
+   , "system Kill #(Entity, Pos) with *Commands -> ((), Commands);"
+   , "system Kill entity pos with commands = ((), kill entity commands);"
    ]
 
 linkageTests :: Test

@@ -784,19 +784,23 @@ listTypeName = Ident "List"
 -- | The number types by their full name: a type of another module with the
 --   same name, e.g. a user's @Size@, is not a number.
 numberTypesQualified :: [QualifiedIdent]
-numberTypesQualified = map (stdName "Num") numberTypeNames
+numberTypesQualified = map (stdName ["Num"]) numberTypeNames
 
 -- | @Std.String.String@.
 stringTypeQualified :: QualifiedIdent
-stringTypeQualified = stdName "String" stringTypeName
+stringTypeQualified = stdName ["String"] stringTypeName
 
 -- | @Std.List.List@, once Std has it.
 listTypeQualified :: QualifiedIdent
-listTypeQualified = stdName "List" listTypeName
+listTypeQualified = stdName ["List"] listTypeName
 
--- | A name declared in a module of Std, e.g. @stdName "Num" (Ident "Int")@.
-stdName :: Text -> Ident -> QualifiedIdent
-stdName module' name = QualifiedIdent { moduleName = Just (Module [Ident "Std", Ident module']), name = name }
+-- | A name declared in a module of Std, e.g. @stdName ["Num"] (Ident "Int")@.
+stdName :: [Text] -> Ident -> QualifiedIdent
+stdName modules name = QualifiedIdent { moduleName = Just (Module (map Ident ("Std" : modules))), name = name }
+
+-- | @Std.Ecs.Entity@: in a query group it is the entity of the loop, not a term.
+entityTypeQualified :: QualifiedIdent
+entityTypeQualified = stdName ["Ecs"] (Ident "Entity")
 
 typename :: Type -> String
 typename (TyGnr ident) = show ident

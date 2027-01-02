@@ -1,4 +1,7 @@
-module Std.Ecs exports { Commands, Entity, spawn }
+module Std.Ecs exports { 
+    Commands, Entity, 
+    spawn, despawn,
+}
 
 --| What a running system does to the world, which takes effect after it.
 --| Every system has its own, so it orders nothing between systems.
@@ -12,3 +15,7 @@ extern type Entity;
 --| Creates an entity with a component, or with each component of a tuple.
 @Intrinsic
 extern fn spawn (bundle, *Commands) -> (*Commands, Entity);
+
+--| Removes an entity with all its components, after the system.
+@Intrinsic
+extern fn despawn (Entity, *Commands) -> *Commands;

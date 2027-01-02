@@ -255,6 +255,7 @@ prettyExpr = \case
    CCompound compoundType initializers       -> prettyCompound compoundType initializers
    CInitList elements                        -> bracedList (map prettyExpr elements)
    CConditional condition whenTrue whenFalse -> prettyConditional condition whenTrue whenFalse
+   CIndex array index                        -> prettyExpr array <> "[" <> prettyExpr index <> "]"
 
 -- | A compound literal, e.g. @(Point){ ._0 = x, ._1 = y }@,
 --   or without a type, e.g. @{ ._0 = x }@ inside another one.

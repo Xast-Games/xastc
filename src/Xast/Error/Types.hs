@@ -295,6 +295,9 @@ data SystemError
       { location      :: Location  -- ^ the component in @#(…)@
       , componentType :: Type
       }
+   | SEOnlyEntityInGroup
+      { location :: Location  -- ^ the first type of the group
+      }
    | SEUnmarkedZeroSized
       { location      :: Location  -- ^ the component in @#(…)@
       , componentType :: Type
@@ -349,6 +352,7 @@ data GroupSlotProblem
    = NotInGroup Type     -- ^ the group does not query it
    | WrittenTwice Type
    | WrittenMarker Type  -- ^ a tag or another type without data
+   | WrittenEntity
    deriving (Eq, Show)
 
 instance ToSemError SystemError where

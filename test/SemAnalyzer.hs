@@ -1072,6 +1072,31 @@ bundleTests = TestList
       , "system Make with commands = let (after, _) = spawn (Pos 1, (Vel 2, Enemy)) commands in after;"
       ]
 
+   , named "the entity of the loop is queried with a component" $ assertAnalyzes $ inModuleWithEcs $ ecsTypes ++
+      [ "system Move #(Entity, Pos) -> Pos;"
+      , "system Move entity pos = pos;"
+      ]
+
+   , named "a group of only the entity matches nothing" $ assertRejected isOnlyEntityInGroup $ inModuleWithEcs $ ecsTypes ++
+      [ "system Alone #(Entity) -> ();"
+      , "system Alone entity = ();"
+      ]
+
+   , named "the entity of the loop is never written" $ assertRejected isWrittenEntity $ inModuleWithEcs $ ecsTypes ++
+      [ "system Move #(Entity, Pos) -> (Entity, Pos);"
+      , "system Move entity pos = (entity, pos);"
+      ]
+
+   , named "the entity of the loop is despawned through the commands" $ assertAnalyzes $ inModuleWithEcs $ ecsTypes ++
+      [ "system Kill #(Entity, Pos) with *Commands -> ((), Commands);"
+      , "system Kill entity pos with commands = ((), despawn entity commands);"
+      ]
+
+   , named "only an entity is despawned" $ assertRejected isTypeError $ inModuleWithEcs $ ecsTypes ++
+      [ "system Kill #(Pos) with *Commands -> ((), Commands);"
+      , "system Kill pos with commands = ((), despawn pos commands);"
+      ]
+
    , named "a generic function is checked where it is called" $ assertRejected isResourceInBundle $ inModuleWithEcs $ ecsTypes ++
       spawnAtDeclarations ++
       [ "system Make with *Commands -> Commands;"
@@ -1485,7 +1510,7 @@ inModuleWithOption declarations =
        imports = ["use Std.Option { Option, Some, None }"]
    in [optionModule, T.unlines (header ++ imports ++ prelude ++ declarations)]
 
--- | Module `T` that uses `Commands` and `spawn` of `Std.Ecs`, as new entities need.
+-- | Module `T` that uses `Commands`, `spawn` and `despawn` of `Std.Ecs`, as new and deleted entities need.
 inModuleWithEcs :: [Text] -> [Text]
 inModuleWithEcs declarations =
    let ecsModule = moduleSource
@@ -1496,9 +1521,11 @@ inModuleWithEcs declarations =
          , "extern type Entity;"
          , "@Intrinsic"
          , "extern fn spawn (bundle, *Commands) -> (*Commands, Entity);"
+         , "@Intrinsic"
+         , "extern fn despawn (Entity, *Commands) -> *Commands;"
          ]
        (header, prelude) = splitAt 1 preludeLines
-       imports = ["use Std.Ecs { Commands, Entity, spawn }"]
+       imports = ["use Std.Ecs { Commands, Entity, spawn, despawn }"]
    in [ecsModule, T.unlines (header ++ imports ++ prelude ++ declarations)]
 
 -- | A module with the given header and body lines, for tests with several modules.
@@ -1643,10 +1670,12 @@ isResourceInBundle = \case { SESystemError (SEInvalidBundle _ _ (ResourceInBundl
 isUnmarkedInBundle = \case { SESystemError (SEInvalidBundle _ _ (UnmarkedInBundle _)) -> True; _ -> False }
 isNotAComponent = \case { SESystemError (SEInvalidBundle _ _ (NotAComponent _)) -> True; _ -> False }
 
-isNotInGroup, isWrittenTwice, isWrittenMarker :: SemError -> Bool
+isNotInGroup, isWrittenTwice, isWrittenMarker, isWrittenEntity, isOnlyEntityInGroup :: SemError -> Bool
 isNotInGroup = \case { SESystemError (SEInvalidGroupSlot _ _ _ (NotInGroup _)) -> True; _ -> False }
 isWrittenTwice = \case { SESystemError (SEInvalidGroupSlot _ _ _ (WrittenTwice _)) -> True; _ -> False }
 isWrittenMarker = \case { SESystemError (SEInvalidGroupSlot _ _ _ (WrittenMarker _)) -> True; _ -> False }
+isWrittenEntity = \case { SESystemError (SEInvalidGroupSlot _ _ _ WrittenEntity) -> True; _ -> False }
+isOnlyEntityInGroup = \case { SESystemError (SEOnlyEntityInGroup {}) -> True; _ -> False }
 
 isInfiniteType, isNotAFunction, isTooManyArgs, isCtorArityMismatch, isFnArityMismatch, isSystemArityMismatch :: SemError -> Bool
 isInfiniteType = \case { SETypeCheckError (SEInfiniteType {}) -> True; _ -> False }

@@ -13,7 +13,8 @@ module Std.Prelude exports {
     LoopResult(..), loop,
 
     -- Ecs:
-    Commands, Entity, spawn,
+    Commands, Entity,
+    spawn, despawn,
 
     -- Error:
     error,
@@ -74,7 +75,7 @@ use Std.String { String }
 use Std.Char { Char }
 use Std.Console { Console, printInt }
 use Std.ControlFlow { Quit, LoopResult, Return, Continue, loop }
-use Std.Ecs { Commands, Entity, spawn }
+use Std.Ecs { Commands, Entity, spawn, despawn }
 use Std.Function { id, const }
 use Std.Tuple { fst, snd, swap }
 use Std.Ops {

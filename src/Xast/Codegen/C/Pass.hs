@@ -32,15 +32,15 @@ import Xast.Lowerer.InPlace (allInstructs, usedValues)
 import Xast.Lowerer.Types
 import Xast.Utils.Generic (todo__, unreachableWith, (|>))
 
-codegen 
-   :: [Kira] 
+codegen
+   :: [Kira]
    -> [KirTypeDef]
    -> [EcsTag]
    -> [KirName]  -- ^ the singletons
    -> [KirIntrinsicDef]
    -> Maybe App  -- ^ a standalone program, which gets @main@
    -> [CProgram]
-codegen kira typeDefs ecsTags singletons intrinsicDefs app = 
+codegen kira typeDefs ecsTags singletons intrinsicDefs app =
    let env = CCodegenEnv typeDefs ecsTags singletons intrinsicDefs
        definedIn = functionModules kira
        generated = do
@@ -54,11 +54,11 @@ codegen kira typeDefs ecsTags singletons intrinsicDefs app =
 typeDefsFilename :: FilePath
 typeDefsFilename = "xast_types.h"
 
-codegenTypeDefs :: CCodegen CProgram  
+codegenTypeDefs :: CCodegen CProgram
 codegenTypeDefs = do
    env <- ask
 
-   let typeDeclarations = 
+   let typeDeclarations =
          L.forFlat (inDependencyOrder env.types) $ \td -> if
             | isPlainStruct td -> codegenStruct td
             | isEnum td        -> codegenEnum td
@@ -68,11 +68,11 @@ codegenTypeDefs = do
    -- static inline, as every module includes this header.
    let intrinsicFunctions = env.intrinsics |> map (CFunc . codegenIntrinsic)
 
-   return CProgram 
+   return CProgram
       { path = typeDefsFilename
       , includes = []
       , declarations = runtime : typeDeclarations ++ intrinsicFunctions
-      } 
+      }
 
 -- | What generated code calls, defined in the header every file includes.
 --   @XAST_UNREACHABLE@ stops a debug build, and lets a release one, built
@@ -215,6 +215,8 @@ stagedTerms bodies system =
          |> calledFunctions bodies
          |> S.toList
          |> concatMap (\name -> allInstructs (M.findWithDefault [] name bodies))
+       despawns = (own ++ called)
+         |> any isDespawn
        spawned = (own ++ called)
          |> concatMap spawnComponents
          |> map (\given -> (given.component, isUnitType given.ty))
@@ -223,7 +225,15 @@ stagedTerms bodies system =
          |> filter (not . isEntityBinding)
          |> map (\binding -> (binding.component, isUnitType binding.bindType))
          |> L.dedup
-   in map (stagedTerm "EcsIn") used ++ map (stagedTerm "EcsOut") written
+   in map (stagedTerm "EcsIn") used
+   ++ map (stagedTerm "EcsOut") written
+   ++ ([despawnTerm | despawns])
+
+-- | An instruction that deletes an entity.
+isDespawn :: KirInstruct -> Bool
+isDespawn = \case
+   KirDespawn {} -> True
+   _             -> False
 
 -- | E.g. @{ .id = ecs_id(Main_Gravity), .src.id = EcsIsEntity, .inout = EcsOut }@.
 stagedTerm :: Text -> (KirName, Bool) -> CExpr
@@ -233,6 +243,12 @@ stagedTerm access (component, withoutData) =
       { compoundType = Nothing
       , initializers = [("id", componentId), ("src.id", CVar "EcsIsEntity"), ("inout", CVar access)]
       }
+
+despawnTerm :: CExpr
+despawnTerm = CCompound
+   { compoundType = Nothing
+   , initializers = [("id", CVar "EcsWildcard"), ("src.id", CVar "EcsIsEntity"), ("inout", CVar "EcsOut")]
+   }
 
 -- | The body of every function, to follow the calls of a system.
 functionBodies :: [Kira] -> M.Map KirName [KirInstruct]
@@ -695,11 +711,11 @@ codegenInstructs = fmap concat . mapM codegenInstruct
 
 codegenInstruct :: KirInstruct -> CCodegen [CStmt]
 codegenInstruct = \case
-   KirCall 
+   KirCall
       { ty = retType
       , callee = callee
       , args = callArgs
-      , out = out 
+      , out = out
       } -> do
          let callArguments = callArgs |> map (CExprArg . valueToExpr)
          let invocation = CInvoke (CVar (cFunctionName callee)) callArguments
@@ -711,12 +727,12 @@ codegenInstruct = \case
 
    KirAssign bindingId value ->
       pure [CExprStmt (CAssign (CVar (bindingName bindingId)) (valueToExpr value))]
-   
+
    KirStore storedType dest value -> case dest of
       DestLocal localId -> pure [CDeclStmt (typeToCType storedType) (localName localId) (Just (valueToExpr value))]
       DestBinding {}    -> assignToDest dest value
       DestField {}      -> assignToDest dest value
-   
+
    KirSetResource setType component value ->
       pure [CExprStmt (setSingleton setType component value)]
 
@@ -725,6 +741,9 @@ codegenInstruct = \case
 
    KirSpawn { commands, components, dst = KirName entityName } ->
       pure (spawnEntity (valueToExpr commands) components entityName)
+
+   KirDespawn { commands, entity } ->
+      pure [CExprStmt (callNamed "ecs_delete" [valueToExpr commands, valueToExpr entity])]
 
    KirPanic { ty, message, location, dst = KirName resultName }
       | isUnitType ty -> pure [panicAt message location]
@@ -735,12 +754,12 @@ codegenInstruct = \case
       env <- ask
       let value = constructExpr env.types builtType ctor (map valueToExpr fields)
       return [CDeclStmt (typeToCType builtType) resultName (Just value)]
-   
+
    KirField { ty = fieldType, src = source, ctor = ctor, fieldName = fieldName, dst = KirName resultName } -> do
       env <- ask
       let access = fieldAccess env.types (valueToExpr source) ctor fieldName
       return [CDeclStmt (typeToCType fieldType) resultName (Just access)]
-   
+
    KirMatch { ty = matchType, scrutinee = scrutinee, arms = arms, fallback = fallback, dest = dest, exhaustive = exhaustive, origin = origin } -> do
       env <- ask
       let scrutineeExpr = matchedTag env.types arms (valueToExpr scrutinee)
@@ -1016,6 +1035,7 @@ valueToExpr (KirBindingRef bindingId) = CUnary Deref (CVar (bindingName bindingI
 valueToExpr (KirLocalRef localId)     = CVar (localName localId)
 valueToExpr KirUnit                   = unreachableWith "KirUnit reached codegen, erasure should have removed it"
 valueToExpr KirStage                  = CMember (CUnary Deref (CVar "it")) "world"
+valueToExpr KirEntity                 = CIndex (CMember (CUnary Deref (CVar "it")) "entities") (CVar entityIndex)
 
 tagToExpr :: KirTag -> CExpr
 tagToExpr (TagLit lit) = literalToExpr lit

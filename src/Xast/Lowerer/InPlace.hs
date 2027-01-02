@@ -236,6 +236,7 @@ usedValues = \case
    KirSetResource { value }          -> [value]
    KirRemoveResource {}              -> []
    KirSpawn { commands, components } -> commands : map (.value) components
+   KirDespawn { commands, entity}    -> [commands, entity]
    KirPanic {}                       -> []
    KirField { src }                  -> [src]
    KirMatch { scrutinee, arms, fallback, dest } ->
@@ -269,6 +270,10 @@ mapValues change = \case
       { commands   = change commands
       , components = map (mapComponent change) components
       , ..
+      }
+   KirDespawn {..}              -> KirDespawn
+      { commands = change commands
+      , entity   = change entity
       }
    KirField {..}                -> KirField { src = change src, .. }
    KirMatch {..}                -> KirMatch

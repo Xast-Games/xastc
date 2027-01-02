@@ -20,7 +20,7 @@ import Xast.Lowerer.Match (lowerMatchTo)
 import Xast.Lowerer.Monad (Lowerer, freshKirLocalId, freshKirName)
 import Xast.Lowerer.Mono (instanceFields, mangleCtor, monoType, splitApp, tupleCtor)
 import Xast.Lowerer.Types
-import Xast.SemAnalyzer.Systems (ResultSlot (..), SplitResult (..), optionalResource, resultElements, slotComponents, slotResource, splitSlots, systemSlots)
+import Xast.SemAnalyzer.Systems (ResultSlot (..), SplitResult (..), optionalResource, resultElements, slotComponents, slotResource, splitSlots, systemSlots, isEntityType)
 import Xast.Utils.Generic (todo__, todoAt__, unreachableWith, (|>))
 
 lowerSystem
@@ -180,17 +180,20 @@ recordLayout termType = case splitApp termType of
          _ -> pure Nothing
    _ -> pure Nothing
 
--- | A term without a binding: a @Permanent resource, which has no data, or the commands.
+-- | A term without a binding: a @Permanent resource, which has no data; the
+--   entity of the loop; or the commands.
 isUnboundTerm :: Type -> Lowerer Bool
 isUnboundTerm termType
    | isCommandsType termType = pure True
+   | isEntityType termType   = pure True
    | otherwise               = isPermanentType termType
 
 -- | The value of a term in the body: its binding, the stage for the commands,
---   or nothing for a @Permanent resource.
+--   the entity of the loop, or nothing for a @Permanent resource.
 termValue :: SystemTerm -> KirValue
 termValue term
    | isCommandsType term.ty = KirStage
+   | isEntityType term.ty   = KirEntity
    | otherwise              = maybe KirUnit KirBindingRef term.binding
 
 -- | @Std.Ecs.Commands@: in a system it is the stage of the world, not a term of its query.

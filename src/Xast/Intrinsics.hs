@@ -41,6 +41,7 @@ intrinsicArities = M.fromList
 instructionIntrinsics :: M.Map FunctionName Int
 instructionIntrinsics = M.fromList
    [ (Ident "spawn", 2)
+   , (Ident "despawn", 2)
    , (Ident "error", 1)
    ]
 

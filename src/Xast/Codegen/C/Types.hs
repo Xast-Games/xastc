@@ -141,6 +141,10 @@ data CExpr
       , whenTrue  :: CExpr
       , whenFalse :: CExpr
       }
+   | CIndex
+      { array :: CExpr
+      , index :: CExpr
+      }
    deriving Show
 
 data CArg

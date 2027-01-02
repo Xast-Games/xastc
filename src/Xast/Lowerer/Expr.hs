@@ -1,5 +1,6 @@
 {-# LANGUAGE LambdaCase #-}
 {-# LANGUAGE OverloadedStrings #-}
+{-# LANGUAGE RecordWildCards #-}
 module Xast.Lowerer.Expr where
 
 import qualified Data.Map as M
@@ -457,8 +458,15 @@ lowerCall
 lowerCall resultType info name args = do
    intrinsic <- lookupIntrinsic info.res
    case intrinsic of
-      Just decl | decl.name.name == Ident "spawn" -> lowerSpawn resultType info args
-      Just decl | decl.name.name == Ident "error" -> lowerError resultType info args
+      Just decl | decl.name.name == Ident "spawn" -> 
+         lowerSpawn resultType info args
+
+      Just decl | decl.name.name == Ident "despawn" ->
+         lowerDespawn args
+
+      Just decl | decl.name.name == Ident "error" -> 
+         lowerError resultType info args
+
       _ -> do
          resultName <- freshKirName
          callee <- case intrinsic of
@@ -466,6 +474,16 @@ lowerCall resultType info name args = do
             Nothing   -> functionCallee info.res name info.ty
          let call = KirCall resultType callee args (Just resultName)
          return ([call], KirVar resultName)
+
+lowerDespawn
+   :: [KirValue]
+   -> Lowerer ([KirInstruct], KirValue)
+lowerDespawn = \case
+   [entity, commands] ->
+      let despawn = KirDespawn {..}
+      in pure ([despawn], commands)
+
+   _ -> unreachableWith "despawn without the entity and the commands"
 
 -- | @spawn (components, commands)@ gives a new entity the component, or each
 --   element of a tuple of components. Its result is the commands and the entity.

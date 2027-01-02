@@ -257,6 +257,10 @@ data KirInstruct
       , components :: [KirComponent]
       , dst        :: KirName  -- ^ the new entity
       }
+   | KirDespawn
+      { commands :: KirValue
+      , entity   :: KirValue
+      }
    -- | Ends the program with a message and the place in the source.
    | KirPanic
       { ty       :: Type      -- ^ what the call would give; @()@ once erased
@@ -291,8 +295,9 @@ data KirValue
    | KirVar KirName
    | KirBindingRef KirBindingId
    | KirLocalRef KirLocalId
-   | KirUnit  -- ^ the value of something erased (zero-sized); never reaches codegen
-   | KirStage -- ^ the commands of the running system: where its changes of the world go
+   | KirUnit   -- ^ the value of something erased (zero-sized); never reaches codegen
+   | KirStage  -- ^ the commands of the running system: where its changes of the world go
+   | KirEntity -- ^ the entity of the loop
    deriving Show
 
 -- | A component given to a new entity.

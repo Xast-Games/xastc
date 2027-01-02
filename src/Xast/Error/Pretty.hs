@@ -541,6 +541,12 @@ instance ToDiagnostic SystemError where
          "A resource is the one value of its type in a world"
          (Just ("Take it as a resource after `with`: `with " <> typename componentType <> "` to read it, `with *" <> typename componentType <> "` to write it"))
 
+   toDiagnostic (SEOnlyEntityInGroup loc) =
+      modifierReport loc
+         "Entity is not a term, so `#(Entity)` matches no entity"
+         "Only Entity in query"
+         (Just "Remove Entity from query or add other components")
+
    toDiagnostic (SEUnmarkedZeroSized loc componentType) =
       modifierReport loc
          ("Type `" <> typename componentType <> "` has no data")
@@ -559,6 +565,7 @@ instance ToDiagnostic SystemError where
             NotInGroup ty    -> (slotName <> " writes `" <> typename ty <> "`, which the group does not query", "A group writes only its own components")
             WrittenTwice ty  -> (slotName <> " writes `" <> typename ty <> "` twice", "Each component is written once")
             WrittenMarker ty -> (slotName <> " writes `" <> typename ty <> "`, which has no data", "A tag is only queried, never written")
+            WrittenEntity    -> (slotName <> " writes `Entity`, which is read only", "Entity is only queried, never written")
       in modifierReport loc message marker
             (Just "A slot is `()`, one component of the group, or a tuple of its components")
 
