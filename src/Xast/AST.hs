@@ -748,6 +748,7 @@ typeIn module' name = TyCon QualifiedIdent { moduleName = Just module', name = n
 data TyIntrinsic
    = TyNumber
    | TyConcat
+   | TyBundle
    deriving (Eq, Ord, Show)
 
 -- | An @Intrinsic extern function. The compiler defines it per type instance.
@@ -780,6 +781,23 @@ stringTypeName = Ident "String"
 listTypeName :: TypeName
 listTypeName = Ident "List"
 
+-- | The number types by their full name: a type of another module with the
+--   same name, e.g. a user's @Size@, is not a number.
+numberTypesQualified :: [QualifiedIdent]
+numberTypesQualified = map (stdName "Num") numberTypeNames
+
+-- | @Std.String.String@.
+stringTypeQualified :: QualifiedIdent
+stringTypeQualified = stdName "String" stringTypeName
+
+-- | @Std.List.List@, once Std has it.
+listTypeQualified :: QualifiedIdent
+listTypeQualified = stdName "List" listTypeName
+
+-- | A name declared in a module of Std, e.g. @stdName "Num" (Ident "Int")@.
+stdName :: Text -> Ident -> QualifiedIdent
+stdName module' name = QualifiedIdent { moduleName = Just (Module [Ident "Std", Ident module']), name = name }
+
 typename :: Type -> String
 typename (TyGnr ident) = show ident
 typename (TyCon qualified) = show qualified.name
@@ -795,6 +813,7 @@ typename (TyApp head' operand) =
 typename (TyVar n) = "t" ++ show (n `mod` 10)
 typename (TyInt TyNumber) = "number"
 typename (TyInt TyConcat) = "concatenative"
+typename (TyInt TyBundle) = "bundle"
 typename TyInvalid = "<invalid>"
 
 -- | A type with @*@ in front if it is taken, e.g. @*Vec a@.

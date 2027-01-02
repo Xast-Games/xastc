@@ -19,7 +19,7 @@ import Xast.SemAnalyzer.Monad
 import Xast.SemAnalyzer.Ownership (checkOwnership)
 import Xast.SemAnalyzer.OwnershipErrors (reportRejectedUses)
 import Xast.SemAnalyzer.ResolveNames (resolveNames)
-import Xast.SemAnalyzer.Systems (checkedSystems)
+import Xast.SemAnalyzer.Systems (checkedSystems, reportInvalidBundles)
 import Xast.SemAnalyzer.TypeCheck (typeCheck)
 import Xast.SemAnalyzer.TypeUsages (resolveTypeUsages)
 import Xast.SemAnalyzer.Types
@@ -52,7 +52,7 @@ fullAnalysis reportWarnings saveFile programs packageOfModule target = do
    (programsResolved, symTable4, warnings4) <- ExceptT $ pure $ runPhase env symTable3 (forM programsQualified resolveNames)
    lift $ reportWarnings warnings4
 
-   (programsTyped, symTable5, warnings5) <- ExceptT $ pure $ runPhase env symTable4 (forM programsResolved typeCheck <* reportAmbiguousConstraints)
+   (programsTyped, symTable5, warnings5) <- ExceptT $ pure $ runPhase env symTable4 (forM programsResolved typeCheck <* reportAmbiguousConstraints <* reportInvalidBundles)
    lift $ reportWarnings warnings5
 
    -- Types stored on AST nodes may have been frozen before later unification

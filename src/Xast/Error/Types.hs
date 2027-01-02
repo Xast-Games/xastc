@@ -329,7 +329,20 @@ data SystemError
       , name         :: SystemName
       , resourceType :: Type
       }
+   | SEInvalidBundle
+      { location   :: Location  -- ^ where the bundle is given, e.g. the call of @spawn@
+      , bundleType :: Type
+      , reason     :: BundleProblem
+      }
    deriving Show
+
+-- | Why a value given as a @bundle@, e.g. to @spawn@, is not components.
+data BundleProblem
+   = RepeatedInBundle Type  -- ^ written twice in one tuple
+   | ResourceInBundle Type
+   | UnmarkedInBundle Type  -- ^ a type without data and without @Tag
+   | NotAComponent Type     -- ^ a number, a tuple or a function
+   deriving (Eq, Show)
 
 -- | Why the slot of a query group is not the components the group writes.
 data GroupSlotProblem
@@ -429,8 +442,9 @@ data TypeCheckError
       { location   :: Location     -- ^ where the constraint comes from
       , constraint :: TyIntrinsic
       }
+   -- | An argument other than @()@ given to a function without parameters.
    | SETooManyArgs
-      { location     :: Location
+      { location     :: Location  -- ^ the call
       , functionType :: Type
       }
    | SENotAFunction

@@ -37,3 +37,6 @@ todoAt__
    -> String     -- ^ the feature, e.g. @tuple patterns@
    -> a
 todoAt__ place feature = throw NotImplemented { feature = feature, position = Just place }
+
+skip :: Applicative m => m ()
+skip = pure ()

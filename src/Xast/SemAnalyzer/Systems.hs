@@ -2,12 +2,14 @@
 {-# LANGUAGE OverloadedStrings #-}
 module Xast.SemAnalyzer.Systems where
 
+import qualified Data.Map as M
 import qualified Data.Set as S
 
 import Control.Monad (filterM, forM, forM_, unless, when)
-import Control.Monad.State (modify)
+import Control.Monad.State (gets, modify)
 
-import Data.List (inits)
+import Data.Function (on)
+import Data.List (inits, nubBy)
 import Data.Maybe (catMaybes, fromMaybe)
 
 import Xast.AST
@@ -15,6 +17,8 @@ import Xast.Error.Types
 import Xast.SemAnalyzer.Exhaustive (ctorArity, lookupDeclaringModule, typeHead, typeSignatureOf)
 import Xast.SemAnalyzer.Monad
 import Xast.SemAnalyzer.Types
+import Xast.SemAnalyzer.Unify (resolve)
+import Xast.Utils.Generic ((|>))
 
 -- #### System signatures ####
 
@@ -265,3 +269,57 @@ hasNoData :: QualifiedIdent -> TypeSig -> SemAnalyzer Bool
 hasNoData typeName signature = case S.toList signature.ctors of
    [ctorName] | null signature.generics -> (== 0) <$> ctorArity typeName ctorName
    _                                    -> pure False
+
+-- #### Bundles ####
+
+-- | Reports every value given as a @bundle@ that is not components. Run after
+--   type checking, when the variable of each @bundle@ has its type.
+reportInvalidBundles :: SemAnalyzer ()
+reportInvalidBundles = do
+   constraints <- gets (M.toList . (.tyVarConstraints))
+   -- one report per expression, even if it introduced several variables
+   let bundles = constraints
+         |> filter isBundleConstraint
+         |> nubBy ((==) `on` ((.origin) . snd))
+   forM_ bundles $ \(varId, constraint) -> do
+      bundleType <- resolve (TyVar varId)
+      problems <- bundleProblems bundleType
+      forM_ problems $ \problem ->
+         errSem (SEInvalidBundle constraint.origin bundleType problem)
+
+isBundleConstraint :: (Int, TyVarConstraint) -> Bool
+isBundleConstraint (_, constraint) = constraint.kind == TyBundle
+
+-- | The problems of a bundle, a component or a tuple of them. A variable is
+--   reported as ambiguous, and @bundle@ itself is checked where its generic
+--   function is called.
+bundleProblems :: Type -> SemAnalyzer [BundleProblem]
+bundleProblems = \case
+   TyVar _        -> pure []
+   TyInt TyBundle -> pure []
+   TyInvalid      -> pure []
+   bundleType     -> do
+      let components = resultElements bundleType
+      problems <- forM (zip components (inits components)) $ \(component, earlier) ->
+         componentProblem earlier component
+      return (catMaybes problems)
+
+componentProblem
+   :: [Type]  -- ^ the components before it in the same bundle
+   -> Type
+   -> SemAnalyzer (Maybe BundleProblem)
+componentProblem earlier component
+   | component `elem` earlier    = pure (Just (RepeatedInBundle component))
+   | not (isNamedType component) = pure (Just (NotAComponent component))
+   | otherwise                   = do
+      described <- describeType component
+      return $ case described of
+         Just description | description.role == EcsResource -> Just (ResourceInBundle component)
+         Just description | description.role == EcsComponent, not description.hasData -> Just (UnmarkedInBundle component)
+         _ -> Nothing
+
+-- | A declared type, e.g. @Pos@ or @Wrapper Int@, that is not a number type.
+isNamedType :: Type -> Bool
+isNamedType component = case typeHead component of
+   Just qualified -> qualified `notElem` numberTypesQualified
+   Nothing        -> False

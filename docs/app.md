@@ -169,7 +169,30 @@ system Populate with commands =
 - **The order of the commands.** The commands of all systems take effect as if the systems ran one after another, in the order they are written (section 2). Today they do run in sequence, through one stage. When systems run in parallel, their queues will be merged in that order, not in the order of the threads, so the result does not depend on the schedule. [decided]
 - **Commands on an entity that is gone.** Despawning an entity that is already despawned does nothing, and so does any other command on it: Flecs drops such commands when it applies the queue. So two systems that despawn the same entity agree. Only two writes of the same component of the same entity depend on the order, which is the order of the systems. [decided]
 - `Commands` cannot be kept after the system, e.g. in a component, as the stage is gone on the next frame. Uniqueness forbids it: the slot of `*Commands` must hold it, so it cannot also be moved elsewhere (`uniqueness-ecs.md`, P16). It is exported without a constructor, so it cannot be forged. [decided]
-- Not yet: `despawn`, adding and removing components of an entity, and an error for a `@Resource` or an unmarked zero-sized type given to `spawn`.
+- **What can be spawned.** `spawn (bundle, *Commands) -> (*Commands, Entity)`: `bundle` is an internal kind, like `number`. A bundle is a declared type with the role of a component, not a resource, and with data unless it is a `@Tag`; or a flat tuple of such types, each written once. A generic helper writes the kind in its signature, `fn spawnAt (bundle, *Commands) -> *Commands`, and each of its instances is checked. [implemented]
+- **The entity of a group.** `Entity` in a group, `#(Entity, Health)`, is not a term: its value is the entity of the loop, `it->entities[i]`. It is only read, so it is never written in a slot. [decided]
+- **Despawning and adding.** `despawn (Entity, *Commands) -> *Commands` and `insert (bundle, Entity, *Commands) -> *Commands`, through the stage as `spawn`. The commands come last, so `commands |> despawn e |> insert Burning other` works. A system adds or removes the components of its own entity through its mode instead (section 6.1). Removing a component from another entity needs a type as an argument, which the language does not have yet. [decided]
+
+### 6.1 The mode of a system [decided]
+
+`@Mode(...)` on a system says what its result does to the components of its entity:
+
+| Mode | A component of the group not returned | A component returned but not in the group | `Option C` in the slot |
+|---|---|---|---|
+| `Strict` | an error | an error | an error |
+| `Safe`, the default | stays as it is | a warning, and nothing is written | an error |
+| `Dynamic` | removed, tags too | added to the entity | `Some c` writes it, `None` removes it |
+
+```
+@Mode(Dynamic)
+system Extinguish #(Pos, Burning, Wet) -> (Pos, Option Burning, Wet);
+system Extinguish pos burning wet = (pos, None, wet);
+```
+
+- The rules are simple on purpose: in `Dynamic` the result is the whole entity, so whatever is not returned is removed, a tag or a component only read included.
+- A component of its own entity is removed by `None` only, so no type is passed as an argument.
+- Adding and removing go through the stage, so they take effect after the system, and the entity moves to another table then; the loop is not disturbed. The registration marks these components as written (section 3).
+- Removal is safe here, unlike that of a resource in a system with a group (section 7): each entity removes only its own component, and no later entity uses it.
 
 ## 7. Creating and removing a resource
 

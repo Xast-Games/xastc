@@ -127,10 +127,12 @@ resolve t = do
 bindVar :: Int -> Type -> SemAnalyzer ()
 bindVar varId boundType = modify $ \currentState -> currentState { tySubst = M.insert varId boundType currentState.tySubst }
 
+-- | The final type of a node. A variable that nothing bound is used by no
+--   operation, so any type fits it: it becomes @()@, which costs nothing.
 zonkType :: M.Map Int Type -> Type -> Type
 zonkType substitution = go
    where
-      go (TyVar varId) = maybe (TyVar varId) go (M.lookup varId substitution)
+      go (TyVar varId) = maybe (TyTuple []) go (M.lookup varId substitution)
       go (TyApp func arg) = TyApp (go func) (go arg)
       go (TyTuple elements) = TyTuple (map go elements)
       go (TyFn params results) = functionType (map (mapMarked go) params) (map (mapMarked go) results)
@@ -211,9 +213,10 @@ satisfiesConstraint kind type' = case (kind, type') of
    -- `number` in a Std signature satisfies itself
    (_, TyInt other)                  -> other == kind
    (_, TyInvalid)                    -> True
-   (TyNumber, TyCon qualified)       -> qualified.name `elem` numberTypeNames
-   (TyConcat, TyCon qualified)       -> qualified.name == stringTypeName
-   (TyConcat, TyApp (TyCon list) _)  -> list.name == listTypeName
+   (TyNumber, TyCon qualified)       -> qualified `elem` numberTypesQualified
+   (TyConcat, TyCon qualified)       -> qualified == stringTypeQualified
+   (TyConcat, TyApp (TyCon list) _)  -> list == listTypeQualified
+   (TyBundle, _)                     -> True
    _                                 -> False
 
 -- | Reports constrained variables that never got a concrete type.

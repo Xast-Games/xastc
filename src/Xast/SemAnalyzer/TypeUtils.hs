@@ -43,7 +43,9 @@ applyTypes location applicantTy operandTy = do
 
       -- `f ()` calls a function without parameters
       TyFn [] results -> do
-         unify location (TyTuple []) operandTy
+         mismatched <- unifyMismatched (unify location (TyTuple []) operandTy)
+         when mismatched $
+            errSem (SETooManyArgs location applicantTy')
          resolve (joinResults results)
 
       TyVar varId -> do

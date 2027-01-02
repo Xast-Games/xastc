@@ -104,6 +104,7 @@ typeIntrinsic :: Parser TyIntrinsic
 typeIntrinsic = choice
    [ TyNumber <$ symbol "number"
    , TyConcat <$ symbol "concatenative"
+   , TyBundle <$ symbol "bundle"
    ]
 
 tupleOrParens :: Parser Type

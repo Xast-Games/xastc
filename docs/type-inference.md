@@ -127,6 +127,8 @@ The operators in `Std.Ops` are declared over kinds: `opAdd (number, number) -> n
 
 When the type-checking phase is complete, `zonkProgram` applies the final substitution to every node of the typed tree. A node whose type was recorded as `t3` before `t3 ↦ Int` was learned now carries `Int`. The tree is then desugared and lowered.
 
+A variable that nothing bound becomes `()`, as in `zip (Some 1) None`, where the second element has no type. No operation uses such a value, so any type fits it, and `()` is erased, so it costs nothing. GHC does the same with its type `Any`. A constrained variable is never left unbound, since `reportAmbiguousConstraints` has reported it before. An intrinsic whose behaviour depends on a type that its values do not show, such as a future `sizeOf`, will need its variable decided. [decided, implemented]
+
 ### 4.8 Arity of function values [decided, implemented]
 
 **The arity of a function is part of its type.** `fn(Int, Int) -> Int` and `fn(Int) -> fn(Int) -> Int` are different types, and nothing converts one into the other. Three things depend on it:
@@ -246,6 +248,24 @@ A function with a curried type is passed where a flat one is expected by wrappin
 - *Annotations only*: lambda parameters have no annotations in the language.
 
 Rust does the same: the arity is in the type (`Fn(A, B)`), and the parameters of a closure come from the context. Where there is none, it asks for an annotation.
+
+### 4.9 Literals take the expected type [decided]
+
+**A literal without a suffix gets its type from the context.** `3` is a fresh variable of the kind `integer`, the integer types, instead of `Int` at once. In `f 3` with `f (Long) -> Long` it becomes a `Long`, and in `x + 3` it gets the type of `x`. A suffix fixes the type as before (`3L`, `3uz`), so it is needed only where nothing else decides it.
+
+```
+fn scale (Long) -> Long;
+fn scale x = x * 1000;   -- 1000 is a Long
+fn positive () -> Bool;
+fn positive = let n = 3 in n > 0;   -- nothing decides n, so it is an Int
+```
+
+- **A default instead of an error.** A literal variable that nothing bound becomes `Int`, as Haskell defaults its numeric literals and Rust gives them `i32`. Only the variables of literals are defaulted: another unbound constrained variable is still reported by `reportAmbiguousConstraints` (section 4.6), and an unconstrained one becomes `()` (section 4.7).
+- **One type per literal.** A literal variable is constrained, so it is never generalized: in `let n = 3 in (f n, g n)` with `f` taking an `Int` and `g` a `Long`, `n` cannot be both, and it is an error.
+- **Two kinds meet.** In `x + 3` the variable of `3` (`integer`) is unified with that of `opAdd` (`number`); the variable that remains has both constraints, and so accepts only integer types.
+- **The range is checked last.** Whether `3000000000` fits is known only with the final type, so the check of the range (`semantics.md`, 3) moves after inference.
+- **Floating point** works the same way: `2.5` is of the kind `floating` (`Float`, `Double`), with `Double` by default, and `2.5f` stays a `Float`. Whether `3` may also be a `Float`, as in Haskell but not in Rust, is open.
+- **Strings later.** With messages (`semantics.md`, 2.1), a plain `"..."` becomes the kind `textual` (`String`, `Message`), with `String` by default, so that `print "hello"` needs no `$`.
 
 ## 5. Example
 

@@ -140,10 +140,9 @@ prettySignature func =
 
 prettyLinkage :: CLinkage -> Doc ann
 prettyLinkage = \case
-   CExternal           -> mempty
-   CStatic             -> "static "
-   CStaticInline       -> "static inline "
-   CStaticAlwaysInline -> "static inline __attribute__((always_inline)) "
+   CExternal     -> mempty
+   CStatic       -> "static "
+   CStaticInline -> "static inline "
 
 prettyStmt :: CStmt -> Doc ann
 prettyStmt = \case

@@ -23,6 +23,15 @@ tests = TestList
    , TestLabel "Panics" panicTests
    , TestLabel "New entities" spawnTests
    , TestLabel "Linkage" linkageTests
+   , TestLabel "a type that nothing decides becomes ()" $ TestCase $ do
+      source <- generatedFileOf "src/T.h" $ Analyzer.inModuleWithOption
+         [ "fn isEmpty (Option a) -> Bool;"
+         , "fn isEmpty opt = match opt with Some _ -> False, _ -> True;"
+         , "fn f () -> Bool;"
+         , "fn f = isEmpty None;"
+         ]
+      assertHas source "T_isEmpty__tup0_("
+
    , TestLabel "an integer is printed as is" $ TestCase $
       assertPrints (CIntLit 42) "42"
 
@@ -282,9 +291,9 @@ linkageTests = TestList
       assertHas source "static int32_t T_double(int32_t "
       assertHas source "static void T_Move(ecs_iter_t* it)"
 
-   , TestLabel "an @Inline function is inlined at every call" $ TestCase $ do
+   , TestLabel "an @Inline function is a hint to inline its calls" $ TestCase $ do
       source <- sourceOf linkageDeclarations
-      assertHas source "static inline __attribute__((always_inline)) int32_t T_next(int32_t "
+      assertHas source "static inline int32_t T_next(int32_t "
    ]
 
 linkageDeclarations :: [Text]
@@ -384,28 +393,31 @@ intrinsicTests = TestList
       assertHas source "T_printInt(t1);"
 
    , TestLabel "min, max and clamp choose by comparing their parameters" $ TestCase $ do
-      types <- generatedFile "xast_types.h" choosingDeclarations
+      types <- choosingFile
       assertHas types "return (_a0 < _a1) ? _a0 : _a1;"
       assertHas types "return (_a0 > _a1) ? _a0 : _a1;"
       assertHas types "return (_a2 < _a0) ? _a0 : ((_a2 > _a1) ? _a1 : _a2);"
 
    , TestLabel "abs negates a signed number below zero" $ TestCase $ do
-      types <- generatedFile "xast_types.h" choosingDeclarations
-      assertHas types "int32_t T_abs_T_Int(int32_t _a0) {\n    return (_a0 < 0) ? -_a0 : _a0;"
+      types <- choosingFile
+      assertHas types "int32_t T_abs_Std_Num_Int(int32_t _a0) {\n    return (_a0 < 0) ? -_a0 : _a0;"
 
    , TestLabel "an unsigned number is its own absolute value" $ TestCase $ do
-      types <- generatedFile "xast_types.h" choosingDeclarations
-      assertHas types "uint32_t T_abs_T_UInt(uint32_t _a0) {\n    return _a0;"
+      types <- choosingFile
+      assertHas types "uint32_t T_abs_Std_Num_UInt(uint32_t _a0) {\n    return _a0;"
 
    , TestLabel "a string literal escapes quotes, backslashes and new lines" $ TestCase $
       assertPrints (CStringLit "a\"b\\c\n") "\"a\\\"b\\\\c\\n\""
    ]
 
+-- | The intrinsics generated for 'choosingDeclarations'.
+choosingFile :: IO Text
+choosingFile = generatedFileOf "xast_types.h" (Analyzer.inModuleWithStdTypes choosingDeclarations)
+
 -- | @min@, @max@, @abs@ and @clamp@ on a signed and an unsigned number.
 choosingDeclarations :: [Text]
 choosingDeclarations =
-   [ "@Pod extern type UInt;"
-   , "@Intrinsic extern fn min (number, number) -> number;"
+   [ "@Intrinsic extern fn min (number, number) -> number;"
    , "@Intrinsic extern fn max (number, number) -> number;"
    , "@Intrinsic extern fn abs (number) -> number;"
    , "@Intrinsic extern fn clamp (number, number, number) -> number;"

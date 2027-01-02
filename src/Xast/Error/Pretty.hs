@@ -574,6 +574,15 @@ instance ToDiagnostic SystemError where
          "A @Permanent resource always exists: it is never removed or created"
          (Just ("Write `" <> typename resourceType <> "` for this slot"))
 
+   toDiagnostic (SEInvalidBundle loc bundleType problem) =
+      let given = "`" <> typename bundleType <> "` is not a bundle of components"
+          (message, marker, hint) = case problem of
+            RepeatedInBundle ty -> (given <> ": `" <> typename ty <> "` is in it twice", "Each component is given once", "Remove one of them")
+            ResourceInBundle ty -> (given <> ": `" <> typename ty <> "` is a resource", "A resource is the one value of its type in a world", "Create it in the result of a system instead")
+            UnmarkedInBundle ty -> (given <> ": `" <> typename ty <> "` has no data", "A type without data is a component only as a tag", "Add @Tag to `" <> typename ty <> "`")
+            NotAComponent ty    -> (given <> ": `" <> typename ty <> "` is not a component", "A component is a declared type", "Wrap it in a type of your own, e.g. `type Score = Score Int;`")
+      in modifierReport loc message marker (Just hint)
+
    toDiagnostic (SERemovalWithGroup loc name resourceType) =
       modifierReport loc
          ("System " <> show (blue (show name)) <> " removes `" <> typename resourceType <> "`, but it runs over entities")
@@ -760,9 +769,9 @@ instance ToDiagnostic TypeCheckError where
       let Location pos _ len = loc
           filename = sourceName pos
           report = errReport
-            ("Too many arguments applied to a value of type `" <> typename ty <> "`")
-            [(toPosition pos len filename, This "Extra argument(s) here")]
-            []
+            ("A function of type `" <> typename ty <> "` takes no parameters")
+            [(toPosition pos len filename, This "Called with an argument here")]
+            [Hint "Call it with `()`"]
 
       in diagnosticOf report
 
@@ -1061,6 +1070,7 @@ highlightModule = show . blue . show
 constraintDescription :: TyIntrinsic -> String
 constraintDescription TyNumber = "a number type"
 constraintDescription TyConcat = "a concatenative type"
+constraintDescription TyBundle = "a component bundle type"
 
 -- | The types that satisfy the constraint.
 constraintTypesNote :: TyIntrinsic -> String
@@ -1069,6 +1079,8 @@ constraintTypesNote TyNumber =
    in "Number types are " <> intercalate ", " names
 constraintTypesNote TyConcat =
    "Concatenative types are " <> quotedName stringTypeName <> " and " <> quotedName listTypeName
+constraintTypesNote TyBundle = 
+   "Bundle types are: a declared component, a @Tag, or a flat tuple of them, each written once"
 
 -- | A name as it is written in messages, e.g. @`Int`@.
 quotedName :: Ident -> String

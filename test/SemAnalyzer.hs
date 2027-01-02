@@ -56,6 +56,7 @@ tests = TestList
    , TestLabel "Parameter modes"      parameterModeTests
    , TestLabel "Systems"              systemTests
    , TestLabel "System signatures"    systemSignatureTests
+   , TestLabel "Bundles"              bundleTests
    ]
 
 acceptedTests :: Test
@@ -556,7 +557,7 @@ typeCheckingTests = TestList
       , "fn f = g;"
       ]
 
-   , named "a function without parameters is called with () only" $ assertRejected isTypeError $ inModule
+   , named "a function without parameters is called with () only" $ assertRejected isTooManyArgs $ inModule
       [ "fn g () -> Int;"
       , "fn g = 1;"
       , "fn f () -> Int;"
@@ -1038,6 +1039,53 @@ ecsTypes =
    , "@Resource type Gravity = Gravity Int;"
    ]
 
+bundleTests :: Test
+bundleTests = TestList
+   [ named "a component and a tag are spawned" $ assertAnalyzes $ inModuleWithEcs $ ecsTypes ++
+      [ "system Make with *Commands -> Commands;"
+      , "system Make with commands = let (after, _) = spawn (Pos 1, Enemy) commands in after;"
+      ]
+
+   , named "a generic function spawns a bundle" $ assertAnalyzes $ inModuleWithEcs $ ecsTypes ++
+      spawnAtDeclarations ++
+      [ "system Make with *Commands -> Commands;"
+      , "system Make with commands = spawnAt (Pos 1) commands;"
+      ]
+
+   , named "a component is spawned once" $ assertRejected isRepeatedInBundle $ inModuleWithEcs $ ecsTypes ++
+      [ "system Make with *Commands -> Commands;"
+      , "system Make with commands = let (after, _) = spawn (Pos 1, Pos 2) commands in after;"
+      ]
+
+   , named "a resource is not spawned" $ assertRejected isResourceInBundle $ inModuleWithEcs $ ecsTypes ++
+      [ "system Make with *Commands -> Commands;"
+      , "system Make with commands = let (after, _) = spawn (Gravity 1) commands in after;"
+      ]
+
+   , named "a type without data is spawned only as a tag" $ assertRejected isUnmarkedInBundle $ inModuleWithEcs $ ecsTypes ++
+      [ "system Make with *Commands -> Commands;"
+      , "system Make with commands = let (after, _) = spawn Marker commands in after;"
+      ]
+
+   , named "a tuple in a bundle is not a component" $ assertRejected isNotAComponent $ inModuleWithEcs $ ecsTypes ++
+      [ "system Make with *Commands -> Commands;"
+      , "system Make with commands = let (after, _) = spawn (Pos 1, (Vel 2, Enemy)) commands in after;"
+      ]
+
+   , named "a generic function is checked where it is called" $ assertRejected isResourceInBundle $ inModuleWithEcs $ ecsTypes ++
+      spawnAtDeclarations ++
+      [ "system Make with *Commands -> Commands;"
+      , "system Make with commands = spawnAt (Gravity 1) commands;"
+      ]
+   ]
+
+-- | A function that spawns any bundle.
+spawnAtDeclarations :: [Text]
+spawnAtDeclarations =
+   [ "fn spawnAt (bundle, *Commands) -> *Commands;"
+   , "fn spawnAt value commands = let (after, _) = spawn value commands in after;"
+   ]
+
 systemSignatureTests :: Test
 systemSignatureTests = TestList
    [ named "the commands are taken after with" $ assertAnalyzes $ inModuleWithEcs $ ecsTypes ++
@@ -1221,6 +1269,12 @@ assertRejectedOutsideStd isExpected sources = analyzeInPackage "app" sources >>=
    Left errors -> unless (any isExpected errors) $
       assertFailure ("none of the errors is the expected one: " <> show errors)
 
+-- | The analysis accepts the program outside Std.
+assertAnalyzesOutsideStd :: [Text] -> Assertion
+assertAnalyzesOutsideStd sources = analyzeInPackage "app" sources >>= \case
+   Left errors -> assertFailure ("unexpected errors: " <> show errors)
+   Right _     -> pure ()
+
 -- | The analysis accepts the program.
 assertAnalyzes :: [Text] -> Assertion
 assertAnalyzes sources = analyze sources >>= \case
@@ -1289,6 +1343,23 @@ constraintTests = TestList
       , "fn f xs = xs <> [1];"
       ]
 
+   , named "a type named as a number type of Std is not a number" $ assertRejected isUnsatisfiedConstraint $ inIntrinsicModule
+      [ "extern type Size;"
+      , "fn f (Size) -> Size;"
+      , "fn f x = x + x;"
+      ]
+
+   , named "a list of another module is not concatenative" $ assertRejected isUnsatisfiedConstraint
+      [ moduleSource
+         [ "module T exports *"
+         , "@Pod extern type Int;"
+         , "type List a = Empty | Item a;"
+         , "extern fn opConcat (concatenative, concatenative) -> concatenative;"
+         , "fn f (List Int) -> List Int;"
+         , "fn f xs = xs <> xs;"
+         ]
+      ]
+
    , named "number operator on a Bool" $ assertRejected isUnsatisfiedConstraint $ inIntrinsicModule
       [ "fn f (Bool) -> Bool;"
       , "fn f b = b + b;"
@@ -1350,28 +1421,46 @@ intrinsicDeclarationTests = TestList
 
    , named "concatenative in a type outside Std" $ assertRejectedOutsideStd isIntrinsicTypeOutsideStd $ inModule
       [ "type Pair = Pair concatenative concatenative;" ]
+
+   , named "bundle in a signature outside Std" $ assertAnalyzesOutsideStd $ inModule
+      [ "fn keep (bundle) -> bundle;"
+      , "fn keep value = value;"
+      ]
    ]
 
 -- | A single module `T` whose operators take any number or concatenative type,
 --   as the intrinsic operators of Std do.
 inIntrinsicModule :: [Text] -> [Text]
-inIntrinsicModule declarations =
-   let prelude =
-         [ "module T exports *"
+inIntrinsicModule declarations = inModuleWithStdTypes $
+   [ "@Intrinsic"
+   , "extern fn opAdd (number, number) -> number;"
+   , "@Intrinsic"
+   , "extern fn opEq (number, number) -> Bool;"
+   -- the compiler has no C code for `opConcat` yet, so it is not @Intrinsic here
+   , "extern fn opConcat (concatenative, concatenative) -> concatenative;"
+   ] ++ declarations
+
+-- | Module `T` with the number types, `String` and `List` from their modules
+--   of Std, as `number` and `concatenative` accept only those.
+inModuleWithStdTypes :: [Text] -> [Text]
+inModuleWithStdTypes declarations =
+   let numModule = moduleSource
+         [ "module Std.Num exports *"
          , "@Pod extern type Int;"
+         , "@Pod extern type UInt;"
          , "extern type Long;"
          , "extern type Double;"
-         , "extern type String;"
-         , "extern type List a;"
-         , "type Bool = True | False;"
-         , "@Intrinsic"
-         , "extern fn opAdd (number, number) -> number;"
-         , "@Intrinsic"
-         , "extern fn opEq (number, number) -> Bool;"
-         -- the compiler has no C code for `opConcat` yet, so it is not @Intrinsic here
-         , "extern fn opConcat (concatenative, concatenative) -> concatenative;"
          ]
-   in [T.unlines (prelude ++ declarations)]
+       stringModule = moduleSource ["module Std.String exports *", "extern type String;"]
+       listModule = moduleSource ["module Std.List exports *", "extern type List a;"]
+       header =
+         [ "module T exports *"
+         , "use Std.Num { Int, UInt, Long, Double }"
+         , "use Std.String { String }"
+         , "use Std.List { List }"
+         , "type Bool = True | False;"
+         ]
+   in [numModule, stringModule, listModule, T.unlines (header ++ declarations)]
 
 -- | The lines every test module starts with: there are no builtin types or
 --   operators, so `Int`, `Bool` and the arithmetic functions are declared here.
@@ -1406,7 +1495,7 @@ inModuleWithEcs declarations =
          , "@Pod"
          , "extern type Entity;"
          , "@Intrinsic"
-         , "extern fn spawn (a, *Commands) -> (*Commands, Entity);"
+         , "extern fn spawn (bundle, *Commands) -> (*Commands, Entity);"
          ]
        (header, prelude) = splitAt 1 preludeLines
        imports = ["use Std.Ecs { Commands, Entity, spawn }"]
@@ -1548,14 +1637,21 @@ isOptionalPermanent = \case { SESystemError (SEOptionalPermanent {}) -> True; _ 
 isRemovalWithGroup :: SemError -> Bool
 isRemovalWithGroup = \case { SESystemError (SERemovalWithGroup {}) -> True; _ -> False }
 
+isRepeatedInBundle, isResourceInBundle, isUnmarkedInBundle, isNotAComponent :: SemError -> Bool
+isRepeatedInBundle = \case { SESystemError (SEInvalidBundle _ _ (RepeatedInBundle _)) -> True; _ -> False }
+isResourceInBundle = \case { SESystemError (SEInvalidBundle _ _ (ResourceInBundle _)) -> True; _ -> False }
+isUnmarkedInBundle = \case { SESystemError (SEInvalidBundle _ _ (UnmarkedInBundle _)) -> True; _ -> False }
+isNotAComponent = \case { SESystemError (SEInvalidBundle _ _ (NotAComponent _)) -> True; _ -> False }
+
 isNotInGroup, isWrittenTwice, isWrittenMarker :: SemError -> Bool
 isNotInGroup = \case { SESystemError (SEInvalidGroupSlot _ _ _ (NotInGroup _)) -> True; _ -> False }
 isWrittenTwice = \case { SESystemError (SEInvalidGroupSlot _ _ _ (WrittenTwice _)) -> True; _ -> False }
 isWrittenMarker = \case { SESystemError (SEInvalidGroupSlot _ _ _ (WrittenMarker _)) -> True; _ -> False }
 
-isInfiniteType, isNotAFunction, isCtorArityMismatch, isFnArityMismatch, isSystemArityMismatch :: SemError -> Bool
+isInfiniteType, isNotAFunction, isTooManyArgs, isCtorArityMismatch, isFnArityMismatch, isSystemArityMismatch :: SemError -> Bool
 isInfiniteType = \case { SETypeCheckError (SEInfiniteType {}) -> True; _ -> False }
 isNotAFunction = \case { SETypeCheckError (SENotAFunction {}) -> True; _ -> False }
+isTooManyArgs = \case { SETypeCheckError (SETooManyArgs {}) -> True; _ -> False }
 isCtorArityMismatch = \case { SETypeCheckError (SECtorArityMismatch {}) -> True; _ -> False }
 isFnArityMismatch = \case { SETypeCheckError (SEFnArityMismatch {}) -> True; _ -> False }
 isSystemArityMismatch = \case { SETypeCheckError (SESystemArityMismatch {}) -> True; _ -> False }

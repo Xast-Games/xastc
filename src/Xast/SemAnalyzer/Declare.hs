@@ -17,6 +17,7 @@ import Xast.SemAnalyzer.Monad
 import Xast.SemAnalyzer.TypeUsages (payloadTypes)
 import Xast.SemAnalyzer.Types
 import Xast.SemAnalyzer.Unify (freshConstructorId, freshExternId, freshFunctionId, collectIntrinsics)
+import Xast.Utils.Generic ((|>))
 
 -- #### DECLARE STATEMENTS ####
 
@@ -201,7 +202,9 @@ isStdModule moduleName = do
 -- | Outside Std, a declaration may not use @number@ or @concatenative@.
 checkNoIntrinsicTypes :: Stmt Parsed -> SemAnalyzer ()
 checkNoIntrinsicTypes stmt = forM_ (declaredTypes stmt) $ \(Located location type') ->
-   forM_ (collectIntrinsics type') $ \kind ->
+   let typeIntrinsics = collectIntrinsics type'
+         |> S.delete TyBundle
+   in forM_ typeIntrinsics $ \kind ->
       errSem (SEIntrinsicTypeOutsideStd location kind)
 
 -- | The types written in a declaration.

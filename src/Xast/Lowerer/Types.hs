@@ -184,7 +184,7 @@ data KirFunction = KirFunction
    , params :: [KirParam]
    , retTy :: Type
    , body :: KirBlock
-   , inlined :: Bool  -- ^ written @Inline: inlined at every call
+   , inlined :: Bool  -- ^ written @Inline: a hint to inline its calls
    }
    deriving Show
 

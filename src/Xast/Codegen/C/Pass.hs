@@ -583,7 +583,7 @@ callees = concatMap $ \case
 
 codegenFn :: KirFunction -> CCodegen CFunction
 codegenFn func = do
-   let linkage = if func.inlined then CStaticAlwaysInline else CStatic
+   let linkage = if func.inlined then CStaticInline else CStatic
    let ty = typeToCType func.retTy
    let name = cFunctionName func.name
    let args = [CFuncArg { ty = typeToCType param.ty, name = paramName } | param <- func.params, let KirName paramName = param.name]

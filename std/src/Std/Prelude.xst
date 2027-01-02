@@ -5,6 +5,16 @@ module Std.Prelude exports {
     -- Char:
     Char,
 
+    -- Console:
+    Console, printInt,
+
+    -- ControlFlow:
+    Quit(..),
+    LoopResult(..), loop,
+
+    -- Ecs:
+    Commands, Entity, spawn,
+
     -- Error:
     error,
 
@@ -12,7 +22,7 @@ module Std.Prelude exports {
     id, const,
 
     -- Tuple:
-    fst, snd,
+    fst, snd, swap,
 
     -- Num:
     Size,   USize,
@@ -62,8 +72,11 @@ use Std.Num {
 }
 use Std.String { String }
 use Std.Char { Char }
+use Std.Console { Console, printInt }
+use Std.ControlFlow { Quit, LoopResult, Return, Continue, loop }
+use Std.Ecs { Commands, Entity, spawn }
 use Std.Function { id, const }
-use Std.Tuple { fst, snd }
+use Std.Tuple { fst, snd, swap }
 use Std.Ops {
     opAdd, opSub, opMul, opDiv, opMod, opPow, opNeg,
     opEq, opNeq, opLt, opGt, opLe, opGe,
